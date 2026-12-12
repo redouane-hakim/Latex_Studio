@@ -1,0 +1,33 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node
+node_modules/
+frontend/dist/
+
+# Tauri (fichiers générés)
+src-tauri/gen/
+src-tauri/target/
+
+# Données locales : JAMAIS dans le dépôt
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.latexed-vault
+.env
+.env.*
+
+# Éditeurs / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# Sorties de test
+playwright-report/
+test-results/
+coverage/
+.tools/

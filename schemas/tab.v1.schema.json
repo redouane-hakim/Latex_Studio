@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://latexed.org/schemas/tab.v1.schema.json",
+  "title": "LaTeXed — Tableau v1",
+  "description": "Squelette de phase 0. Sera généré depuis les types Rust (schemars) en phase 5.",
+  "type": "object",
+  "required": ["version", "name", "environment", "rows"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "environment": { "enum": ["tabular", "tabularx", "longtable"] },
+    "width": { "type": ["string", "null"] },
+    "packages": { "type": "array", "items": { "type": "string" } },
+    "header": { "type": "array", "items": { "$ref": "#/definitions/cell" } },
+    "rows": { "type": "array", "items": { "type": "array", "items": { "$ref": "#/definitions/cell" } } },
+    "caption": { "type": ["string", "null"] },
+    "label": { "type": ["string", "null"] },
+    "rules": {
+      "type": "object",
+      "properties": {
+        "top": { "type": "string" },
+        "mid": { "type": "string" },
+        "bottom": { "type": "string" }
+      }
+    }
+  },
+  "additionalProperties": true,
+  "definitions": {
+    "cell": {
+      "type": "object",
+      "required": ["content"],
+      "properties": {
+        "content": { "type": "string" },
+        "align": { "enum": ["l", "c", "r"] },
+        "bold": { "type": "boolean" },
+        "rowspan": { "type": "integer", "minimum": 1 },
+        "colspan": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    }
+  }
+}

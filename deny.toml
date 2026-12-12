@@ -1,0 +1,56 @@
+# cargo-deny : bloque en CI toute dépendance dangereuse, mal licenciée ou
+# provenant d'une source non officielle. Commande :  cargo deny check
+
+[graph]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+]
+
+# ── Vulnérabilités connues (base RustSec) ────────────────────────────────────
+[advisories]
+version = 2
+yanked  = "deny"
+# « workspace » = on ne signale que les crates « abandonnées » que NOUS déclarons.
+# Raison : Tauri embarque des liaisons GTK3 sous Linux, signalées comme non
+# maintenues, ce que nous ne pouvons pas corriger. Toute alerte de SÉCURITÉ
+# (vulnérabilité réelle) reste bloquante.
+unmaintained = "workspace"
+# Exceptions : une ligne par alerte acceptée, avec la raison et une date.
+ignore = []
+
+# ── Licences ─────────────────────────────────────────────────────────────────
+[licenses]
+version = 2
+# Seules les licences permissives sont acceptées. Copyleft fort (GPL, AGPL) : refusé.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "BSL-1.0",
+  "MPL-2.0",   # copyleft faible, limité aux fichiers modifiés : accepté (dépendances Tauri)
+]
+confidence-threshold = 0.9
+
+# ── Doublons et jokers ───────────────────────────────────────────────────────
+[bans]
+multiple-versions = "warn"   # plusieurs versions d'une même crate : à surveiller
+wildcards         = "deny"   # `version = "*"` interdit
+highlight         = "all"
+
+# ── Provenance ───────────────────────────────────────────────────────────────
+[sources]
+unknown-registry = "deny"
+unknown-git      = "deny"
+allow-registry   = ["https://github.com/rust-lang/crates.io-index"]
+allow-git        = []

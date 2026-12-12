@@ -1,0 +1,28 @@
+{
+  "name": "latexed",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LaTeXed — éditeur LaTeX local (Rust + Tauri + Svelte).",
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "check": "npm --workspace frontend run check",
+    "lint": "npm --workspace frontend run lint",
+    "test": "npm --workspace frontend run test",
+    "format": "npm --workspace frontend run format",
+    "partager": "node scripts/collaboration.mjs",
+    "build:room": "rolldown studio/room-source.mjs --platform node --format esm --file studio/vendor/room.mjs",
+    "studio": "node studio/server.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  },
+  "dependencies": {
+    "ws": "^8.23.1",
+    "yjs": "^13.6.33"
+  }
+}

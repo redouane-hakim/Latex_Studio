@@ -1,0 +1,26 @@
+# Version minimale de Rust supportée : clippy ne suggère que des API disponibles.
+msrv = "1.92"
+
+# Dans les tests, `unwrap()` / `expect()` sont acceptés : un test qui échoue
+# doit simplement s'arrêter avec un message clair.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests  = true
+
+# Règle du projet : on n'écrit jamais sur la sortie standard avec println!.
+# Toute trace passe par `tracing` (filtrable, horodatée, sans fuite de secrets).
+# La crate latexed-cli est la seule exception (sa sortie est son interface).
+disallowed-macros = [
+  { path = "std::println",  reason = "utiliser tracing::info! (sauf latexed-cli)" },
+  { path = "std::eprintln", reason = "utiliser tracing::error! (sauf latexed-cli)" },
+  { path = "std::dbg",      reason = "ne jamais committer dbg!" },
+]
+
+# Noms propres autorisés dans les commentaires de documentation sans accents
+# graves (sinon la règle `doc_markdown` les prend pour du code). `".."` conserve
+# la liste par défaut de clippy.
+doc-valid-idents = [
+  "..",
+  "LaTeX", "LaTeXed", "XeLaTeX", "LuaLaTeX", "PdfLaTeX", "WebP", "TikZ", "PGFPlots", "CircuiTikZ", "PSTricks", "SyncTeX",
+  "BiDi", "TypeScript", "WebView", "XChaCha20", "Poly1305", "Argon2id", "SQLCipher",
+]

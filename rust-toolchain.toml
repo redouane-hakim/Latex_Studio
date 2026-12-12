@@ -1,0 +1,7 @@
+# Chaîne d'outils épinglée : tout le monde (poste, CI, Docker) compile avec la
+# même version. Satisfait le MSRV le plus élevé (Tauri 2.13 → 1.92) et laisse
+# de la marge pour wasmtime (phase 11+, MSRV 1.95).
+[toolchain]
+channel    = "1.95.0"
+components = ["rustfmt", "clippy"]
+profile    = "minimal"

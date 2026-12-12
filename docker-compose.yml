@@ -1,0 +1,50 @@
+# Contrôles qualité reproductibles, sans rien installer sur la machine hôte
+# (hors Docker). Lancer depuis la racine du dépôt :
+#
+#   docker compose run --rm rust       # clippy + tests Rust + xtask + fmt (en dernier)
+#   docker compose run --rm frontend   # npm ci + check + lint + tests + build
+#   docker compose run --rm cli        # latexed-cli info
+#
+# Les dossiers `target/` et `node_modules/` vivent dans des volumes Docker :
+# ils ne polluent pas votre dépôt et n'entrent pas en conflit avec ceux de l'hôte.
+
+x-rust: &rust
+  build: .
+  working_dir: /app
+  volumes:
+    - .:/app
+    - cargo-registry:/usr/local/cargo/registry
+    - cargo-target:/app/target
+
+services:
+  rust:
+    <<: *rust
+    command: >
+      bash -c "cargo clippy --workspace --all-targets -- -D warnings
+      && cargo test --workspace
+      && cargo xtask all
+      && cargo fmt --all -- --check"
+
+  cli:
+    <<: *rust
+    command: cargo run --quiet -p latexed-cli -- info
+
+  frontend:
+    image: node:22-bookworm
+    working_dir: /app
+    volumes:
+      - .:/app
+      - node-modules-root:/app/node_modules
+      - node-modules-frontend:/app/frontend/node_modules
+    command: >
+      bash -c "npm ci
+      && npm run check
+      && npm run lint
+      && npm run test
+      && npm --workspace frontend run build"
+
+volumes:
+  cargo-registry:
+  cargo-target:
+  node-modules-root:
+  node-modules-frontend:

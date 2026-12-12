@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "name": "protocole",
+  "library": "tikz",
+  "packages": [
+    "tikz"
+  ],
+  "elements": [
+    {
+      "type": "rect",
+      "x": 50,
+      "y": 70,
+      "text": "Mesurer"
+    },
+    {
+      "type": "circle",
+      "x": 200,
+      "y": 70,
+      "text": "Comparer"
+    },
+    {
+      "type": "arrow",
+      "from": 0,
+      "to": 1
+    }
+  ]
+}

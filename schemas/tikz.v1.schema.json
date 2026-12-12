@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://latexed.org/schemas/tikz.v1.schema.json",
+  "title": "LaTeXed — Dessin TikZ v1",
+  "description": "Squelette de phase 0. Sera généré depuis les types Rust (schemars) en phase 6.",
+  "type": "object",
+  "required": ["version", "name", "library", "elements"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "library": { "enum": ["tikz"] },
+    "packages": { "type": "array", "items": { "type": "string" } },
+    "canvas": {
+      "type": "object",
+      "properties": {
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 },
+        "unit": { "type": "string" }
+      }
+    },
+    "elements": { "type": "array", "items": { "type": "object", "required": ["type"], "properties": { "type": { "enum": ["node", "line", "arrow", "rect", "circle", "label"] } }, "additionalProperties": true } },
+    "styles": { "type": "object", "additionalProperties": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

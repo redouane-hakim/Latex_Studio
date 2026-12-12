@@ -1,0 +1,16 @@
+[package]
+name = "latexed-vault"
+description = "Coffre local : authentification, dérivation de clé, chiffrement des données sensibles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }

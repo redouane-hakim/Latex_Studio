@@ -1,0 +1,26 @@
+[package]
+name = "latexed-cli"
+description = "Interface en ligne de commande (headless) de latexed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "latexed-cli"
+path = "src/main.rs"
+
+[dependencies]
+tempfile = { workspace = true }
+latexed-core = { workspace = true }
+clap         = { workspace = true }
+latexed-build = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros"] }
+anyhow = { workspace = true }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

@@ -1,0 +1,3 @@
+# Raccourci : `cargo xtask <commande>` (voir xtask/src/main.rs)
+[alias]
+xtask = "run --package xtask --quiet --"

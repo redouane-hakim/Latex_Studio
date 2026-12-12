@@ -1,0 +1,26 @@
+[package]
+name = "latexed-index"
+description = "Index de projet : trait ProjectIndex (sections, labels, références, inclusions)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Index en mémoire, utilisable par les tests des autres crates.
+mock = []
+
+[dependencies]
+latexed-core = { workspace = true }
+async-trait  = { workspace = true }
+thiserror    = { workspace = true }
+tokio        = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["sync", "macros", "rt"] }

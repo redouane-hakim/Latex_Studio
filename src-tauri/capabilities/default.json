@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions minimales de la fenêtre principale. Aucun accès direct au disque depuis le frontend : tout passe par des commandes Rust contrôlées.",
+  "windows": ["main"],
+  "permissions": ["core:default","core:window:allow-destroy"]
+}

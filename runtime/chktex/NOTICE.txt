@@ -1,0 +1,5 @@
+ChkTeX, distribué avec son code source et sa configuration, provient du dépôt TeX Live de CTAN.
+https://ctan.org/pkg/chktex
+https://ctan.org/tex-archive/systems/texlive/tlnet/archive/
+Les fichiers kpathsealibw64.dll et msvcr100.dll qui accompagnent l’exécutable proviennent du paquet kpathsea.windows de cette distribution. Les sources de Kpathsea sont distribuées avec TeX Live.
+https://tug.org/texlive/svn/

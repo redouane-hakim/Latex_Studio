@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.cmd text eol=crlf
+*.exe binary
+runtime/cache-tex/** -text
+runtime/chktex/*.dll binary
+runtime/fonts/**/*.otf binary
+runtime/chktex/chktexrc -text

@@ -1,0 +1,125 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# latexed — workspace Cargo
+#
+# Principe : toutes les versions de dépendances sont déclarées ICI, une seule
+# fois ([workspace.dependencies]). Les crates y font référence avec
+# `{ workspace = true }`. Ainsi, une mise à jour = une seule ligne modifiée.
+#
+# Versions vérifiées sur crates.io le 5 décembre 2026 (voir docs/adr/0001-stack.md).
+# ─────────────────────────────────────────────────────────────────────────────
+
+[workspace]
+resolver = "2"
+members = ["crates/*", "xtask", "src-tauri"]
+# Sans option, `cargo build/test` ignorent src-tauri (qui exige les bibliothèques
+# système WebView). `--workspace` inclut tout.
+default-members = ["crates/*", "xtask"]
+
+[workspace.package]
+version      = "0.1.0"
+edition      = "2021"
+# MSRV = la plus haute exigence parmi les dépendances de la 1.0 (Tauri 2.13).
+rust-version = "1.92"
+license      = "MIT"
+publish      = false
+repository   = "https://github.com/latexed/latexed"
+authors      = ["Équipe latexed"]
+
+# ── Dépendances partagées ────────────────────────────────────────────────────
+[workspace.dependencies]
+# Les lignes commentées (« # nom = … ») sont des dépendances dont la version est
+# DÉJÀ décidée mais qu'aucune crate n'utilise encore : cargo signale sinon un
+# avertissement. Il suffit de retirer le « # » le jour où une crate en a besoin.
+
+# Crates internes (le sens autorisé des dépendances est vérifié par `cargo xtask check-deps`)
+latexed-core    = { path = "crates/latexed-core" }
+# latexed-vault   = { path = "crates/latexed-vault" }   # à activer quand une crate en dépend
+# latexed-fs      = { path = "crates/latexed-fs" }   # à activer quand une crate en dépend
+# latexed-syntax  = { path = "crates/latexed-syntax" }   # à activer quand une crate en dépend
+# latexed-index   = { path = "crates/latexed-index" }   # à activer quand une crate en dépend
+latexed-build   = { path = "crates/latexed-build" }
+# latexed-draw    = { path = "crates/latexed-draw" }   # à activer quand une crate en dépend
+# latexed-assets  = { path = "crates/latexed-assets" }   # à activer quand une crate en dépend
+# latexed-i18n    = { path = "crates/latexed-i18n" }   # à activer quand une crate en dépend
+# latexed-plugins = { path = "crates/latexed-plugins" }   # à activer quand une crate en dépend
+# latexed-project = { path = "crates/latexed-project" }   # à activer quand une crate en dépend
+
+# Application
+tauri       = { version = "2.13.0", features = [] }
+tauri-build = "2.8.0"
+tauri-plugin-dialog = "2.9.0"   # sélecteur de fichier natif, ouvert depuis Rust
+
+# Sérialisation et types partagés avec le frontend
+serde      = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# ts-rs      = "12.0.1"   # à activer quand une crate en dépend
+
+# Erreurs et journalisation
+thiserror          = "2.0.21"
+anyhow             = "1.0.105"
+tracing            = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# Asynchrone
+tokio = "1.54.1"   # chaque crate ajoute ses propres features (sync, time, rt, macros, process…)
+async-trait = "0.1.92"       # traits asynchrones utilisables en objet (Box<dyn Compiler>)
+tokio-util  = "0.7.20"       # CancellationToken (annulation d'une compilation)
+
+# Persistance (SQLite embarquée : pas de serveur, pas de configuration)
+# rusqlite = { version = "0.43.0", features = ["bundled"] }   # à activer quand une crate en dépend
+
+# Internationalisation
+# rust-i18n = "4.2.4"   # à activer quand une crate en dépend
+
+# Ligne de commande
+clap = { version = "4.6.10", features = ["derive"] }
+
+# Fichiers et empreintes
+tempfile = "3.27.0"
+# blake3   = "1.8.9"   # à activer quand une crate en dépend
+
+# Sécurité (versions fixées ici ; elles seront utilisées par latexed-vault en phase 3)
+# argon2            = "0.6.0"    # dérivation de clé à partir du mot de passe   # à activer quand une crate en dépend
+# chacha20poly1305  = "0.11.0"   # chiffrement authentifié (XChaCha20-Poly1305)   # à activer quand une crate en dépend
+# zeroize           = { version = "1.9.2", features = ["derive"] }   # effacement mémoire   # à activer quand une crate en dépend
+# secrecy           = "0.10.3"   # types « secret » qui ne s'affichent jamais dans les logs   # à activer quand une crate en dépend
+# rand              = "0.10.4"   # à activer quand une crate en dépend
+
+# Tests
+# proptest = "1.12.0"   # à activer quand une crate en dépend
+# insta    = "1.49.0"   # à activer quand une crate en dépend
+
+# ── Lints communs à toutes les crates ────────────────────────────────────────
+# Chaque crate active ces règles avec :  [lints]  workspace = true
+[workspace.lints.rust]
+unsafe_code         = "forbid"   # aucun `unsafe` sans décision écrite (ADR)
+missing_docs        = "warn"     # `///` obligatoire sur tout item public
+unused_must_use     = "deny"
+rust_2018_idioms    = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all      = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Interdits du cahier des charges
+unwrap_used   = "deny"   # pas de unwrap() en production
+expect_used   = "deny"   # pas de expect() en production
+panic         = "deny"
+todo          = "deny"
+dbg_macro     = "deny"
+print_stdout  = "deny"   # utiliser `tracing` (la CLI lève cette règle localement)
+print_stderr  = "deny"
+# Assouplissements pédagogiques courants du mode « pedantic »
+module_name_repetitions = "allow"
+missing_errors_doc      = "allow"
+
+# ── Profils de compilation ───────────────────────────────────────────────────
+[profile.dev]
+# Les dépendances sont optimisées en dev : Argon2 et SQLite restent utilisables.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto              = "thin"
+codegen-units    = 1
+strip            = "symbols"
+overflow-checks  = true     # une erreur arithmétique est détectée, jamais silencieuse
