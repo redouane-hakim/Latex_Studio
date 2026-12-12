@@ -1,14 +1,18 @@
 name: Windows desktop
 on: [push, pull_request, workflow_dispatch]
+
 jobs:
   desktop:
     runs-on: windows-2022
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+
       - run: npm ci
       - run: npm run check
       - run: npm test
@@ -16,17 +20,32 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace --locked
       - run: npx playwright install chromium
+
       - name: Tester le studio portable avec Tectonic
         run: node scripts/test-studio.mjs
+
       - run: npx playwright test
         working-directory: frontend
-      - shell: bash
+
+      - name: Télécharger et vérifier Tectonic
+        shell: bash
         run: |
           mkdir -p .tools
           curl -fL --retry 3 'https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.15.0/tectonic-0.15.0-x86_64-pc-windows-msvc.zip' -o .tools/tectonic.zip
           echo '1d6bb76f049c8a3774f6e9d66e4b04e1a8c3dcb37527b6b41b7e894328e7bf29  .tools/tectonic.zip' | sha256sum -c -
-          unzip -o .tools/tectonic.zip -d .tools
-          bash scripts/build-windows.sh
+
+      - name: Extraire Tectonic
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath '.tools/tectonic.zip' -DestinationPath '.tools' -Force
+          if (-not (Test-Path -LiteralPath '.tools/tectonic.exe' -PathType Leaf)) {
+            throw 'tectonic.exe est introuvable après extraction.'
+          }
+
+      - name: Créer l’installateur Windows
+        shell: bash
+        run: bash scripts/build-windows.sh
+
       - uses: actions/upload-artifact@v4
         with:
           name: latexed-windows
