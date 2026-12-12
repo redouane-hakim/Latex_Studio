@@ -70,6 +70,28 @@ try {
   await page.getByRole("button", { name: "Créer un tableau…" }).click();
   const atelier = page.getByRole("dialog");
   await atelier.getByRole("button", { name: "＋ Colonne" }).click();
+  const cell = atelier.getByLabel("2,2", { exact: true });
+  await cell.focus();
+  await cell.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "5\tkg\n7\tkg");
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  assert.equal(
+    await atelier.getByLabel("3,3", { exact: true }).inputValue(),
+    "kg",
+  );
+  const alignment = atelier.getByLabel("Colonne 2");
+  assert.equal(await alignment.inputValue(), "l");
+  await alignment.selectOption("r");
+  await atelier.getByLabel("Bordures").selectOption("grid");
+  await atelier.getByLabel("En-tête").check();
   await atelier.getByLabel("1,3", { exact: true }).fill("Unité");
   await atelier.getByRole("button", { name: "Créer et insérer" }).click();
   await atelier.waitFor({ state: "hidden" });
@@ -79,9 +101,30 @@ try {
   await canvas.click({ position: { x: 80, y: 60 } });
   await canvas.click({ position: { x: 200, y: 100 } });
   await atelier.getByRole("button", { name: "Déplacer une forme" }).click();
-  await canvas.click({ position: { x: 170, y: 80 } });
+  await atelier.getByLabel("Forme 1 A").click();
+  await canvas.click({ position: { x: 300, y: 80 } });
+  const shape = atelier.getByLabel("Forme 1 A");
+  const box = await shape.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    box.x + box.width / 2 + 60,
+    box.y + box.height / 2 + 40,
+  );
+  await page.mouse.up();
+  assert.ok((await shape.boundingBox()).x > box.x + 40);
+  await atelier.getByLabel("Sens").selectOption("<->");
+  await atelier.getByLabel("Pointillés").check();
+  await atelier.getByText("Code LaTeX").click();
+  assert.match(
+    await atelier.locator("pre").innerText(),
+    /<->,line width=0.6pt,dashed/,
+  );
   await atelier.getByRole("button", { name: "Créer et insérer" }).click();
   await atelier.waitFor({ state: "hidden" });
+  const generated = await compile();
+  assert.equal(generated.success, true, generated.log);
+  console.log("OK · compilation du tableau et du schéma TikZ");
   const imagePicker = page.waitForEvent("filechooser");
   await page
     .getByRole("button", { name: "Téléverser une image ou un PDF" })
@@ -251,6 +294,10 @@ try {
 \begin{document}
 This is is a test document ... with a repeated word.
 \textbf{Bold} and \textit{Italic} and \texttt{monospace}.
+\newpage
+Page deux
+\newpage
+Page trois
 \end{document}`;
   const downloads = path.join(data, "Downloads");
   await mkdir(downloads);
@@ -282,6 +329,25 @@ This is is a test document ... with a repeated word.
     for (let i = 0; i < px.length; i += 4) if (px[i + 3] && px[i] < 128) ink++;
     return ink > 75;
   });
+  await page.getByText("Masquer les miniatures").click();
+  assert.equal(await page.locator(".thumbs").count(), 0);
+  await page.getByText("Afficher les miniatures").click();
+  await page.locator(".thumbs button").nth(1).click();
+  await page.getByText("Défilement", { exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".stage .pdf-link").length === 3 &&
+      document.querySelector(".stage").scrollTop > 0,
+  );
+  await page
+    .locator(".stage")
+    .evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.waitForFunction(() =>
+    document.querySelector(".bar small")?.textContent.match(/3.*3/),
+  );
+  await page.getByText("Pages", { exact: true }).click();
+  assert.equal(await page.locator(".stage .pdf-link").count(), 1);
+  assert.match(await page.locator(".pager span").innerText(), /3.*3/);
   console.log("OK · imports isolés et rendu Latin Modern Roman");
   await page.getByRole("button", { name: "Masquer les fichiers" }).click();
   assert.equal(await page.locator(".explorer").isVisible(), false);

@@ -20,7 +20,18 @@
   });
   import { StreamLanguage } from '@codemirror/language';
   import { stex } from '@codemirror/legacy-modes/mode/stex';
-  import { drawing, table, type Shape } from '../lib/assets';
+  import TableEditor from './TableEditor.svelte';
+  import TikzEditor from './TikzEditor.svelte';
+  import {
+    drawing,
+    table,
+    type Shape,
+    type Cell,
+    type Format,
+    type Stroke,
+    defaults,
+    defaultStroke,
+  } from '../lib/assets';
   import FileTree from './FileTree.svelte';
   import { openSearchPanel, search as searchExtension } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
@@ -102,11 +113,6 @@
       },
     };
   }
-  function moveShape(index: number, x: number, y: number) {
-    items = items.map((it, i) => (i === index ? { ...it, x, y } : it));
-  }
-  let selected = $state(-1),
-    editingShapes = $state(false);
   const scope = projectId;
   const invoke = <T,>(name: string, args: Record<string, unknown> = {}) =>
     call<T>(name, args, scope);
@@ -134,9 +140,9 @@
     filter = $state('');
   let mode = $state(''),
     asset = $state('exemple'),
-    data = $state('Nom;Valeur\nA;1'),
-    label = $state('A'),
-    shape = $state<Shape['type']>('rect'),
+    rows = $state<Cell[][]>([]),
+    format = $state(defaults()),
+    stroke = $state(defaultStroke()),
     items = $state<Shape[]>([]),
     arrows = $state(true);
   let query = $state(''),
@@ -463,12 +469,14 @@
     await open(fresh);
     fresh = '';
   }
-  type Cell = { content: string; [key: string]: unknown };
   type AssetModel = {
     version: number;
     name: string;
     environment?: string;
     rows?: Cell[][];
+    format?: Format;
+    stroke?: Stroke;
+    arrows?: boolean;
     library?: string;
     elements?: (Shape | { type: 'arrow'; from: number; to: number })[];
     [key: string]: unknown;
@@ -476,20 +484,32 @@
   let edited = $state<{ base: string; json: string; tex: string | null; model: AssetModel } | null>(
     null,
   );
-  let grid = $derived(data.split('\n').map((row) => row.split(';')));
-  function setCell(r: number, c: number, value: string) {
-    const copy = grid.map((row) => [...row]);
-    if (copy[r]) copy[r][c] = value;
-    data = copy.map((row) => row.join(';')).join('\n');
+  let source = $derived.by(() => {
+    try {
+      return mode === 'table'
+        ? table(asset, rows, format).tex
+        : mode === 'draw'
+          ? drawing(asset, items, arrows, stroke).tex
+          : '';
+    } catch {
+      return '';
+    }
+  });
+  let copied = $state('');
+  async function copyCode() {
+    await navigator.clipboard.writeText(source);
+    copied = 'Copié';
+    setTimeout(() => (copied = ''), 1500);
   }
   function begin(kind: string) {
     edited = null;
     codeOpen = false;
 
-    selected = -1;
-    editingShapes = false;
+    format = defaults();
+    stroke = defaultStroke();
+    arrows = true;
     asset = kind === 'table' ? 'tableau' : 'schema';
-    data = 'Nom;Valeur\nA;1';
+    rows = table(asset, 'Nom;Valeur\nA;1').model.rows;
     items = [];
     mode = kind;
   }
@@ -505,14 +525,17 @@
       if (
         model.environment !== 'tabular' ||
         !Array.isArray(model.rows) ||
+        !model.rows[0]?.length ||
         model.rows.some(
           (row) =>
             !Array.isArray(row) ||
-            row.some((c) => typeof c.content !== 'string' || /[;\n]/.test(c.content)),
+            row.length !== model.rows?.[0]?.length ||
+            row.some((c) => typeof c.content !== 'string' || /[\n]/.test(c.content)),
         )
       )
         throw Error('Ce modèle doit être édité dans la source JSON.');
-      data = model.rows.map((row) => row.map((c) => c.content).join(';')).join('\n');
+      rows = model.rows;
+      format = model.format ?? defaults();
       mode = 'table';
     } else {
       if (
@@ -536,7 +559,8 @@
       )
         throw Error('Connexions personnalisées : éditez le JSON.');
       items = shapes;
-      arrows = edges.length > 0;
+      arrows = model.arrows ?? edges.length > 0;
+      stroke = model.stroke ?? defaultStroke();
       mode = 'draw';
     }
     asset = base.split('/').pop() ?? '';
@@ -547,14 +571,10 @@
       throw Error('Utilisez des lettres latines, chiffres, tirets ou underscores.');
     const isTable = mode === 'table',
       base = (isTable ? 'Tableau/' : 'TikZ/') + asset;
-    const result = isTable ? table(asset, data) : drawing(asset, items, arrows);
+    const result = isTable ? table(asset, rows, format) : drawing(asset, items, arrows, stroke);
     if (!isTable) await requirePackage('tikz');
     const prior = edited?.base === base ? edited : null;
     const merged = { ...prior?.model, ...result.model };
-    if ('rows' in merged && Array.isArray(merged.rows))
-      merged.rows = merged.rows.map((row, r) =>
-        row.map((c: Cell, i: number) => ({ ...prior?.model.rows?.[r]?.[i], ...c })),
-      );
     const json = base + (isTable ? '.tab.json' : '.tikz.json'),
       saved = JSON.stringify(merged, null, 2);
     await invoke('save', { name: json, original: prior?.json ?? null, content: saved });
@@ -564,7 +584,26 @@
       original: prior?.tex ?? null,
       content: result.tex,
     });
-    if (!prior && view) view.dispatch(view.state.replaceSelection('\\input{' + base + '.tex}'));
+    if (!prior && view) {
+      const input = '\\input{' + base + '.tex}';
+      const doc = view.state.doc.toString();
+      const start = /^[ \t]*\\begin\s*\{document\}/m.exec(doc);
+      const end = /^[ \t]*\\end\s*\{document\}/m.exec(doc);
+      const { from, to } = view.state.selection.main;
+      if (
+        start &&
+        end &&
+        start.index < end.index &&
+        (from < start.index + start[0].length || to > end.index)
+      ) {
+        const insert = '\n' + input + '\n';
+        view.dispatch({
+          changes: { from: end.index, insert },
+          selection: { anchor: end.index + insert.length },
+          scrollIntoView: true,
+        });
+      } else view.dispatch(view.state.replaceSelection(input));
+    }
     await flush();
     await refresh();
     mode = '';
@@ -928,133 +967,36 @@
           />
         {:else if mode === 'table' || mode === 'draw'}
           <label>{i18n.t('editor.label8')} <input bind:value={asset} /></label>
-          {#if mode === 'table'}
-            <div class="actions">
-              <button
-                onclick={() =>
-                  (data +=
-                    '\n' +
-                    Array(grid[0]?.length ?? 1)
-                      .fill('')
-                      .join(';'))}
-              >
-                ＋ Ligne
-              </button><button
-                onclick={() => (data = grid.map((r) => [...r, ''].join(';')).join('\n'))}
-              >
-                ＋ Colonne
-              </button>
-            </div>
-            <table>
-              <tbody>
-                {#each grid as row, r (r)}<tr>
-                    {#each row as cell, c (c)}<td>
-                        <input
-                          aria-label={String(r + 1) + ',' + String(c + 1)}
-                          value={cell}
-                          oninput={(e) => setCell(r, c, e.currentTarget.value)}
-                        />
-                      </td>{/each}
-                  </tr>{/each}
-              </tbody>
-            </table>
-          {:else}
-            <label>{i18n.t('editor.label10')} <input bind:value={label} /></label><select
-              bind:value={shape}
-              aria-label={i18n.t('editor.label11')}
-            >
-              <option value="rect">{i18n.t('editor.label12')}</option><option value="circle">
-                {i18n.t('editor.label13')}
-              </option>
-            </select>
-            <label><input type="checkbox" bind:checked={arrows} />{i18n.t('editor.label14')}</label>
-            <div class="actions">
-              <button aria-pressed={!editingShapes} onclick={() => (editingShapes = false)}>
-                Placer
-              </button><button
-                disabled={!items.length}
-                aria-pressed={editingShapes}
-                onclick={() => {
-                  editingShapes = true;
-                  selected = 0;
-                }}
-              >
-                Déplacer une forme
-              </button>
-            </div>
-            {#if editingShapes}<div class="actions">
-                {#each items as it, i (i)}<button
-                    aria-pressed={selected === i}
-                    onclick={() => (selected = i)}
-                  >
-                    {it.text} ({i + 1})
-                  </button>{/each}
-              </div>{/if}
-            <button
-              class="canvas"
-              aria-label="Placer une forme (Entrée pour placer au centre)"
-              onclick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                if (editingShapes) {
-                  if (selected >= 0)
-                    moveShape(
-                      selected,
-                      e.detail ? Math.round(((e.clientX - r.left) * 400) / r.width) : 200,
-                      e.detail ? Math.round(((e.clientY - r.top) * 180) / r.height) : 90,
-                    );
-                  return;
-                }
-                items = [
-                  ...items,
-                  {
-                    type: shape,
-                    text: label,
-                    x: e.detail ? Math.round(((e.clientX - r.left) * 400) / r.width) : 200,
-                    y: e.detail ? Math.round(((e.clientY - r.top) * 180) / r.height) : 90,
-                  },
-                ];
-              }}
-            >
-              <svg viewBox="0 0 400 180" preserveAspectRatio="none" aria-hidden="true">
-                {#each items as it, i (i)}{#if arrows && i > 0}<line
-                      x1={items[i - 1]?.x}
-                      y1={items[i - 1]?.y}
-                      x2={it.x}
-                      y2={it.y}
-                      stroke="gray"
-                    />{/if}
-                  {#if it.type === 'circle'}<circle cx={it.x} cy={it.y} r="18" />{:else}<rect
-                      x={it.x - 25}
-                      y={it.y - 15}
-                      width="50"
-                      height="30"
-                    />{/if}<text x={it.x} y={it.y + 4} text-anchor="middle" fill="white">
-                    {it.text}
-                  </text>{/each}
-              </svg>
+          {#if mode === 'table'}<TableEditor bind:rows bind:format />{:else}<TikzEditor
+              bind:items
+              bind:arrows
+              bind:stroke
+            />{/if}
+          {#if source}<details>
+              <summary>Code LaTeX</summary>
+              <pre>{source}</pre>
+              <button onclick={() => act(copyCode)}>{copied || 'Copier le code'}</button>
+            </details>{/if}
+          <div class="actions">
+            <button class="solid" onclick={() => act(insert)}>
+              {edited ? i18n.t('editor.update') : i18n.t('editor.label16')}
+            </button><button onclick={() => (mode = '')}>
+              {i18n.t('editor.label17')}
             </button>
-            <button onclick={() => (items = items.slice(0, -1))}>
-              {i18n.t('editor.label15')}
-            </button><small>Le studio ajoute le paquet TikZ au préambule du document maître.</small>
-          {/if}<button class="solid" onclick={() => act(insert)}>
-            {edited ? i18n.t('editor.update') : i18n.t('editor.label16')}
-          </button><button onclick={() => (mode = '')}>
-            {i18n.t('editor.label17')}
-          </button>{/if}
+          </div>{/if}
       {/if}
       {#if notice}<div role="alert" class="editor-alert">{notice}</div>{/if}
     </div>
   </dialog>{/if}
 
 <style>
-  .canvas {
-    width: 100%;
-    height: min(46vh, 480px);
-    background: white;
-    padding: 0;
+  :global(.atelier-body) {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .canvas svg {
-    width: 100%;
-    height: 100%;
+  pre {
+    overflow: auto;
+    max-height: 180px;
+    background: var(--soft);
+    padding: 12px;
   }
 </style>

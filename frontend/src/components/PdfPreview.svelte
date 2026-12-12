@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PdfSheet from './PdfSheet.svelte';
+  import { tick } from 'svelte';
   import Thumbnail from './Thumbnail.svelte';
   import { i18n } from '../lib/i18n.svelte';
   import { loadPdf, type PdfHandle } from '../lib/pdf';
@@ -9,26 +11,50 @@
     marks,
     onsource,
   }: { data: ArrayBuffer | null; marks: Mark[]; onsource: (m: Mark) => void } = $props();
-  let pointWidth = 0;
+  let continuous = $state(false),
+    thumbs = $state(true);
+  let stage: HTMLDivElement;
+  async function position(n: number) {
+    await tick();
+    stage?.scrollTo({
+      top: continuous ? ((stage.children[n - 1] as HTMLElement)?.offsetTop ?? 0) : 0,
+    });
+  }
   export function show(target: number) {
     page = Math.max(1, Math.min(pageCount, target));
+    void position(page);
   }
-  function reverse(e: MouseEvent) {
-    if (!canvas || !pointWidth) return;
-    const bounds = canvas.getBoundingClientRect(),
+  function changeMode(scroll: boolean) {
+    if (scroll === continuous) return;
+    continuous = scroll;
+    void position(page);
+  }
+  function track() {
+    if (!continuous || !handle) return;
+    let lo = 0,
+      hi = pageCount;
+    const top = stage.scrollTop + stage.clientHeight * 0.4;
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if ((stage.children[mid] as HTMLElement).offsetTop <= top) lo = mid;
+      else hi = mid;
+    }
+    page = lo + 1;
+  }
+  function reverse(e: MouseEvent, n: number, pointWidth: number) {
+    const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect(),
       scale = pointWidth / bounds.width;
     const x = (e.clientX - bounds.left) * scale,
       y = (e.clientY - bounds.top) * scale;
     const dist = (m: Mark) => Math.hypot(m.x - x, m.y - y);
     const nearest = marks
-      .filter((m) => m.page === page)
+      .filter((m) => m.page === n)
       .reduce<Mark | undefined>((a, b) => (!a || dist(b) < dist(a) ? b : a), undefined);
     if (nearest) onsource(nearest);
   }
 
   type Status = 'idle' | 'rendering' | 'ready' | 'error';
 
-  let canvas = $state<HTMLCanvasElement | null>(null);
   let zoom = $state(1);
   let available = $state(0);
   let page = $state(1);
@@ -62,6 +88,8 @@
         loaded = result;
         pageCount = result.pageCount;
         handle = result;
+        status = 'ready';
+        void position(1);
       })
       .catch(() => {
         if (!cancelled) {
@@ -75,40 +103,6 @@
     };
   });
 
-  // 2. Dessiner la page courante quand le PDF, la page ou la largeur changent.
-  $effect(() => {
-    const current = handle;
-    const target = canvas;
-    const wanted = page;
-    const width = renderWidth;
-    if (!current || !target) {
-      return;
-    }
-    let stale = false;
-    status = 'rendering';
-    void current
-      .width(wanted)
-      .then((w) => {
-        if (!stale) pointWidth = w;
-      })
-      .catch(() => {});
-    current
-      .render(wanted, target, width)
-      .then(() => {
-        if (!stale) {
-          status = 'ready';
-        }
-      })
-      .catch(() => {
-        if (!stale) {
-          status = 'error';
-        }
-      });
-    return () => {
-      stale = true;
-    };
-  });
-
   const pageLabel = $derived(i18n.t('preview.page', { page, count: pageCount }));
 </script>
 
@@ -116,6 +110,16 @@
   <div class="bar">
     <h2 id="preview-heading">{i18n.t('preview.heading')}</h2>
     {#if data && pageCount}<div class="zoom">
+        <button aria-pressed={!continuous} onclick={() => changeMode(false)}>Pages</button>
+        <button aria-pressed={continuous} onclick={() => changeMode(true)}>Défilement</button>
+        {#if !continuous && pageCount > 1}<button
+            aria-pressed={thumbs}
+            onclick={() => (thumbs = !thumbs)}
+          >
+            {thumbs ? 'Masquer' : 'Afficher'} les miniatures
+          </button>{/if}
+      </div>
+      <div class="zoom">
         <button aria-label="Zoom −" disabled={zoom <= 0.5} onclick={() => (zoom -= 0.25)}>
           −
         </button><button title={i18n.t('studio.fit')} onclick={() => (zoom = 1)}>
@@ -125,34 +129,36 @@
         </button>
       </div>{/if}
     {#if data && pageCount > 1}
-      <div class="pager">
-        <button type="button" disabled={page <= 1} onclick={() => (page -= 1)}>
-          {i18n.t('preview.prev')}
-        </button>
-        <span aria-live="polite">{pageLabel}</span>
-        <button type="button" disabled={page >= pageCount} onclick={() => (page += 1)}>
-          {i18n.t('preview.next')}
-        </button>
-      </div>
+      {#if continuous}<small>{pageLabel}</small>{:else}<div class="pager">
+          <button type="button" disabled={page <= 1} onclick={() => show(page - 1)}>
+            {i18n.t('preview.prev')}
+          </button>
+          <span aria-live="polite">{pageLabel}</span>
+          <button type="button" disabled={page >= pageCount} onclick={() => show(page + 1)}>
+            {i18n.t('preview.next')}
+          </button>
+        </div>{/if}
     {/if}
   </div>
 
-  {#if handle && pageCount > 1}
+  {#if handle && pageCount > 1 && thumbs && !continuous}
     <nav class="thumbs" aria-label={i18n.t('preview.heading')}>
       {#each Array.from({ length: Math.min(20, pageCount) }, (_, i) => Math.min(Math.max(1, page - 9), Math.max(1, pageCount - 19)) + i) as n (n)}
-        <Thumbnail pdf={handle} page={n} select={() => (page = n)} />{/each}
+        <Thumbnail pdf={handle} page={n} select={() => show(n)} />{/each}
     </nav>
   {/if}
-  <div class="stage" bind:clientWidth={available}>
+  <div class="stage" bind:this={stage} onscroll={track} bind:clientWidth={available}>
     {#if !data}
       <p class="empty">{i18n.t('preview.empty')}</p>
     {:else}
       {#if status === 'error'}
         <p class="problem" role="alert">{i18n.t('preview.renderError')}</p>
       {/if}
-      <button class="pdf-link" onclick={reverse} aria-label={pageLabel + ' · PDF → Source'}>
-        <canvas bind:this={canvas} class="sheet" aria-hidden="true"></canvas>
-      </button>
+      {#if handle}
+        {#each continuous ? Array.from({ length: pageCount }, (_, i) => i + 1) : [page] as n (n)}
+          <PdfSheet pdf={handle} {n} width={renderWidth} {reverse} />
+        {/each}
+      {/if}
       {#if status === 'rendering'}
         <p class="hint" role="status">{i18n.t('preview.rendering')}</p>
       {/if}
@@ -169,11 +175,25 @@
     font-size: 12px;
     padding: 4px 7px;
   }
-  .pdf-link {
-    border: 0;
-    padding: 0;
-    display: block;
-    background: white;
+  .zoom {
+    flex-wrap: wrap;
+  }
+  .zoom button[aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--paper);
+  }
+  .preview {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  .stage {
+    position: relative;
+    flex: 1;
+    scrollbar-gutter: stable;
+  }
+  .stage :global(.pdf-link + .pdf-link) {
+    margin-top: 14px;
   }
   .thumbs {
     display: flex;
@@ -228,14 +248,6 @@
     min-block-size: 12rem;
     overflow: auto;
     border: 1px solid var(--rule);
-  }
-
-  /* La page reste blanche en mode sombre : c'est un document, pas de l'interface. */
-  .sheet {
-    display: block;
-    margin-inline: auto;
-    max-inline-size: 100%;
-    background: #fff;
   }
 
   .empty,
