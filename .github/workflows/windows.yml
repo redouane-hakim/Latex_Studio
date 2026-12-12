@@ -1,6 +1,20 @@
 name: Windows desktop
-on: [push, pull_request, workflow_dispatch]
-
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "src-tauri/**"
+      - "studio/**"
+      - "scripts/**"
+      - "locales/**"
+      - "package.json"
+      - "package-lock.json"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 jobs:
   desktop:
     runs-on: windows-2022
