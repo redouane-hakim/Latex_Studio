@@ -451,7 +451,16 @@
       {#if fileMenu}<div class="menu-sheet">
           {#if localStudio}<button onclick={() => void showProjects()}>
               <Icon name="grid" /> Vos projets
-            </button><button onclick={() => menus('new')}> Nouveau projet </button><button
+            </button>{/if}
+          <button
+            onclick={() => {
+              fileMenu = false;
+              if (localStudio) menus('new');
+              else void create();
+            }}
+          >
+            <Icon name="folderPlus" /> Nouveau projet
+          </button>{#if localStudio}<button
               onclick={() => {
                 fileMenu = false;
                 void change(() => invoke('choose_folder'));
@@ -468,7 +477,7 @@
               }
             }}
           >
-            {localStudio ? 'Importer un fichier .tex' : i18n.t('studio.open')}
+            <Icon name="file" />{localStudio ? 'Importer un fichier .tex' : i18n.t('studio.open')}
           </button>{#if localStudio}<button
               onclick={() => {
                 fileMenu = false;
@@ -571,8 +580,15 @@
 {#if panel && panel !== 'log'}
   <section
     class="drawer"
+    class:preferences={panel === 'settings'}
     class:home-drawer={home}
-    aria-label={i18n.t(panel === 'packages' ? 'studio.packages' : 'studio.project')}
+    aria-label={i18n.t(
+      panel === 'settings'
+        ? 'studio.settings'
+        : panel === 'packages'
+          ? 'studio.packages'
+          : 'studio.project',
+    )}
   >
     <button
       class="close"
@@ -643,14 +659,8 @@
         <pre>{progress.split('\n').filter(Boolean).slice(-3).join('\n')}</pre>{/if}
     {:else if panel === 'settings'}
       <h2>{i18n.t('studio.settings')}</h2>
-      <div class="actions">
-        <label>
-          <input
-            type="checkbox"
-            bind:checked={automatic}
-            onchange={() => queueMicrotask(persist)}
-          />{i18n.t('editor.auto')}
-        </label>
+      <div class="settings-group">
+        <h3>Interface</h3>
         <label>
           Apparence<select bind:value={theme} onchange={() => queueMicrotask(persist)}>
             <option value="dark">Sombre</option><option value="light">Claire</option><option
@@ -659,8 +669,7 @@
               Système
             </option>
           </select>
-        </label>
-        <label>
+        </label><label>
           Langue<select
             value={i18n.language}
             onchange={(e) => {
@@ -671,26 +680,7 @@
                 {i18n.t('language.' + lang)}
               </option>{/each}
           </select>
-        </label>
-        {#if localStudio}<label>
-            Moteur LaTeX<select bind:value={engineChoice} onchange={() => queueMicrotask(persist)}>
-              <option value="tectonic">Tectonic (inclus)</option><option value="pdflatex">
-                pdfLaTeX (installé sur le poste)
-              </option><option value="xelatex">XeLaTeX (installé sur le poste)</option><option
-                value="lualatex"
-              >
-                LuaLaTeX (installé sur le poste)
-              </option>
-            </select>
-          </label>
-          <label>
-            Paquets Tectonic<select bind:value={policy} onchange={() => queueMicrotask(persist)}>
-              <option value="auto">Télécharger si nécessaire</option><option value="offline">
-                Cache hors ligne
-              </option>
-            </select>
-          </label>
-          <label>
+        </label>{#if localStudio}<label>
             Disposition<select
               bind:value={layout}
               onchange={() =>
@@ -704,25 +694,49 @@
               </option><option value="pdf">PDF seul</option>
             </select>
           </label>{/if}
-        {#if localStudio && masters.length}<label>
-            {i18n.t('studio.master')}
-            <select
-              value={sourceName}
-              disabled={compiling || opening}
-              onchange={(e) => {
-                const name = e.currentTarget.value;
-                void change(() => invoke('set_master', { name }));
-              }}
-            >
-              {#each masters as n (n)}<option value={n}>{n}</option>{/each}
-            </select>
-          </label>{/if}
+      </div>
+      <div class="settings-group">
+        <h3>Compilation</h3>
         <label>
+          <input
+            type="checkbox"
+            bind:checked={automatic}
+            onchange={() => queueMicrotask(persist)}
+          />{i18n.t('editor.auto')}
+        </label><label>
           {i18n.t('studio.ctrl')}
           <select bind:value={shortcut}>
             <option value="Enter">Ctrl + Enter</option><option value="F9">Ctrl + F9</option>
           </select>
-        </label>
+        </label>{#if localStudio}<label>
+            Moteur LaTeX<select bind:value={engineChoice} onchange={() => queueMicrotask(persist)}>
+              <option value="tectonic">Tectonic (inclus)</option><option value="pdflatex">
+                pdfLaTeX (installé sur le poste)
+              </option><option value="xelatex">XeLaTeX (installé sur le poste)</option><option
+                value="lualatex"
+              >
+                LuaLaTeX (installé sur le poste)
+              </option>
+            </select>
+          </label><label>
+            Paquets Tectonic<select bind:value={policy} onchange={() => queueMicrotask(persist)}>
+              <option value="auto">Télécharger si nécessaire</option><option value="offline">
+                Cache hors ligne
+              </option>
+            </select>
+          </label>{#if masters.length}<label>
+              {i18n.t('studio.master')}
+              <select
+                value={sourceName}
+                disabled={compiling || opening}
+                onchange={(e) => {
+                  const name = e.currentTarget.value;
+                  void change(() => invoke('set_master', { name }));
+                }}
+              >
+                {#each masters as n (n)}<option value={n}>{n}</option>{/each}
+              </select>
+            </label>{/if}{/if}
       </div>
       {#if project?.directory}<p>{i18n.t('studio.folder')} · <bdi>{project.directory}</bdi></p>{/if}
     {/if}

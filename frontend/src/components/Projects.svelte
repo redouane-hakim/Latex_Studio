@@ -48,11 +48,13 @@
           onclick={pick}
           title="Copier uniquement ce fichier dans un nouveau projet"
         >
-          <Icon name="upload" /> Importer un .tex
+          <Icon name="file" /> Importer un .tex
         </button>
         <button aria-expanded={imports} onclick={() => (imports = !imports)}>
           <Icon name="folder" /> Dossier / ZIP <Icon name="down" />
-        </button><button class="solid" onclick={create}><Icon name="plus" /> Nouveau projet</button>
+        </button><button class="solid" onclick={create}>
+          <Icon name="folderPlus" /> Nouveau projet
+        </button>
       </div>
     </div>
     {#if imports}<div class="import-choices">

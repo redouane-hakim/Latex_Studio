@@ -69,7 +69,7 @@ try {
   await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Créer un tableau…" }).click();
   const atelier = page.getByRole("dialog");
-  await atelier.getByRole("button", { name: "Colonne", exact:true }).click();
+  await atelier.getByRole("button", { name: "Colonne", exact: true }).click();
   const cell = atelier.getByLabel("2,2", { exact: true });
   await cell.focus();
   await cell.evaluate((input) => {
@@ -87,7 +87,7 @@ try {
     await atelier.getByLabel("3,3", { exact: true }).inputValue(),
     "kg",
   );
-  const alignment = atelier.getByLabel("Colonne 2");
+  const alignment = atelier.getByRole("combobox", { name: /Colonne 2/ });
   assert.equal(await alignment.inputValue(), "l");
   await alignment.selectOption("r");
   await atelier.getByLabel("Bordures").selectOption("grid");
@@ -127,26 +127,43 @@ try {
   console.log("OK · compilation du tableau et du schéma TikZ");
   const imagePicker = page.waitForEvent("filechooser");
   await page
-    .getByRole("button", { name: "Téléverser une image ou un PDF" })
+    .getByRole("button", { name: "Importer des sources LaTeX ou des images" })
     .click();
-  await (
-    await imagePicker
-  ).setFiles({
-    name: "figure.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X5Z8AAAAASUVORK5CYII=",
-      "base64",
-    ),
-  });
-  await atelier.getByLabel("Chemin dans le projet").fill("figures/figure.png");
-  await atelier.getByRole("button", { name: "Importer le fichier" }).click();
+  const picker = await imagePicker;
+  assert.ok(picker.isMultiple());
+  assert.ok(!(await picker.element().getAttribute("accept")).includes("pdf"));
+  await picker.setFiles([
+    {
+      name: "figure.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X5Z8AAAAASUVORK5CYII=",
+        "base64",
+      ),
+    },
+    {
+      name: "annexe.tex",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Annexe"),
+    },
+  ]);
+  await atelier
+    .getByRole("button", { name: "Importer les 2 fichiers" })
+    .click();
   await atelier.waitFor({ state: "hidden" });
-  await page
-    .getByRole("button", { name: "figures/figure.png", exact: true })
-    .click();
+  const tree = page.getByRole("navigation", { name: "Ouvrir une source" });
+  await tree.getByRole("button", { name: "figure.png", exact: true }).click();
   await atelier.locator("img").waitFor();
   await atelier.getByRole("button", { name: "Fermer l’atelier" }).click();
+  await tree
+    .getByRole("button", { name: "Supprimer annexe.tex", exact: true })
+    .click();
+  await atelier.getByRole("button", { name: "Supprimer", exact: true }).click();
+  await atelier.waitFor({ state: "hidden" });
+  assert.equal(
+    await tree.getByRole("button", { name: "annexe.tex", exact: true }).count(),
+    0,
+  );
   await page.getByRole("button", { name: "Rechercher", exact: true }).click();
   await page.locator(".cm-panels-bottom .cm-search").waitFor();
   await page.locator(".cm-search input").first().press("Escape");
@@ -204,7 +221,7 @@ try {
   );
   await page
     .getByRole("navigation", { name: "Ouvrir une source" })
-    .getByRole("button", { name: /chapitres\/resultats\.tex/ })
+    .getByRole("button", { name: "chapitres/resultats.tex", exact: true })
     .click();
   await editor.click();
   await editor.press("Control+End");

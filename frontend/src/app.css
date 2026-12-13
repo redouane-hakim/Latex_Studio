@@ -1892,3 +1892,80 @@ body .file-tree button {
     transition: none !important;
   }
 }
+body .code-palette {
+  width: min(360px, calc(100% - 12px));
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
+}
+body .code-palette .palette-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+body .drawer.preferences {
+  width: min(480px, calc(100% - 24px));
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 18px 60px #0004;
+  max-height: calc(100dvh - 84px);
+  overscroll-behavior: contain;
+}
+.preferences h2 {
+  font-size: 19px;
+  padding-right: 30px;
+}
+.preferences .close {
+  top: 12px;
+  right: 12px;
+}
+.settings-group {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-top: 12px;
+  padding: 10px 14px;
+}
+.settings-group h3 {
+  font-size: 13px;
+  color: var(--accent);
+}
+.settings-group label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  font-size: 13px;
+}
+.settings-group label + label {
+  border-top: 1px solid var(--line);
+}
+.settings-group select {
+  background: var(--soft);
+  padding: 8px;
+  max-width: 57%;
+  border-radius: 9px;
+}
+.settings-group input {
+  order: 2;
+  width: 18px;
+  height: 18px;
+  accent-color: #4667dd;
+}
+.drawer.preferences p {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-top: 12px;
+}
+@media (max-width: 500px) {
+  .settings-group label:has(select) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .settings-group select {
+    width: 100%;
+    max-width: 100%;
+  }
+}

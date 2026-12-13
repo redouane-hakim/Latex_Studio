@@ -68,7 +68,7 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
     .toBeGreaterThan(300);
   await page
     .getByRole('navigation', { name: 'Ouvrir une source' })
-    .getByRole('button', { name: /Tableau\/tableau\.tex/ })
+    .getByRole('button', { name: 'Tableau/tableau.tex', exact: true })
     .click();
   await expect(page.locator('.cm-content')).toContainText('begin{tabular}');
 });

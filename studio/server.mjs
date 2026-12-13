@@ -357,6 +357,34 @@ async function handle(cmd, a, p) {
       return writeSettings(p, a.value);
     case "tree":
       return p.files(true);
+    case "create_folder":
+      return p.serial(async () => {
+        const dir = await p.file(a.name, { text: false });
+        if ((await fs.mkdir(dir, { recursive: true })) === undefined)
+          throw Error("Ce dossier existe déjà.");
+      });
+    case "remove_entry":
+      return p.serial(async () => {
+        const folder = a.folder === true;
+        const media = /\.(png|jpe?g|pdf)$/i.test(a.name);
+        const file = await p.file(a.name, { text: !folder && !media });
+        if (folder) {
+          try {
+            await fs.rmdir(file);
+          } catch (e) {
+            if (["ENOTEMPTY", "EEXIST"].includes(e.code))
+              throw Error("Videz le dossier avant de le supprimer.");
+            throw e;
+          }
+          return;
+        }
+        const canonical = (value) => path.resolve(value).toLowerCase();
+        if (canonical(file) === canonical(await p.file(p.main)))
+          throw Error("Le fichier maître est protégé.");
+        if ([...rooms.keys()].some((f) => canonical(f) === canonical(file)))
+          throw Error("Terminez la coédition avant de supprimer ce fichier.");
+        await fs.unlink(file);
+      });
     case "media": {
       if (!/\.(png|jpe?g|pdf)$/i.test(a.name)) throw Error("Format inconnu.");
       const filename = await p.file(a.name, { text: false });
@@ -407,17 +435,15 @@ async function handle(cmd, a, p) {
       return exportZip(p.root);
     case "import_image": {
       const suffix = path.extname(a.name).toLowerCase();
-      if (![".png", ".jpg", ".jpeg", ".pdf"].includes(suffix))
+      if (![".png", ".jpg", ".jpeg"].includes(suffix))
         throw Error("Format d’image non pris en charge.");
-      const name = cleanName(
-        a.destination || "Images/" + path.basename(a.name),
-      );
+      const name = cleanName(a.destination || path.basename(a.name));
       if (path.extname(name).toLowerCase() !== suffix)
         throw Error("Conservez l’extension du fichier.");
       const loc = await p.file(name, { text: false });
       await fs.mkdir(path.dirname(loc), { recursive: true });
       try {
-        await fs.writeFile(loc, Buffer.from(a.bytes, "base64"), { flag: "wx" });
+        await atomic(loc, Buffer.from(a.bytes, "base64"), { create: true });
       } catch (e) {
         if (e.code === "EEXIST")
           throw Error("Ce fichier existe déjà. Choisissez un autre nom.");

@@ -74,9 +74,10 @@ export class Project {
         )
           continue;
         const n = prefix + e.name;
-        if (e.isDirectory())
+        if (e.isDirectory()) {
+          if (media) result.push(n + "/");
           await walk(path.join(dir, e.name), n + "/", depth + 1);
-        else if (
+        } else if (
           e.isFile() &&
           (extensions.has(path.extname(n).toLowerCase()) ||
             (media && /\.(png|jpe?g|pdf)$/i.test(n)))
