@@ -108,7 +108,7 @@
   }
   function closeModal() {
     if (busy && uploads.length && mode === 'upload') return;
-    if (mode === 'delete' || mode === 'upload') notice = '';
+    if (mode === 'move' || mode === 'delete' || mode === 'upload') notice = '';
     mode = '';
     uploads = [];
     if (mediaUrl) {
@@ -506,6 +506,36 @@
       if (inserted) await useImage(inserted);
     }
   }
+  let moving = $state({ name: '', folder: false, parent: '', leaf: '' });
+  function startMove(name: string, folder: boolean) {
+    const split = name.lastIndexOf('/') + 1;
+    moving = { name, folder, parent: name.slice(0, split), leaf: name.slice(split) };
+    notice = '';
+    mode = 'move';
+  }
+  async function moveEntry() {
+    const { name, folder, parent, leaf } = moving;
+    const destination = parent + leaf;
+    if (!leaf.trim() || /[\\/]/.test(leaf)) throw Error('Choisissez un nom sans séparateur.');
+    if (!folder && name.slice(name.lastIndexOf('.')) !== leaf.slice(leaf.lastIndexOf('.')))
+      throw Error('Conservez l’extension du fichier.');
+    const remap = (value: string) =>
+      value === name || (folder && value.startsWith(name + '/'))
+        ? destination + value.slice(name.length)
+        : value;
+    await flush();
+    await invoke('move_entry', { name, destination, folder });
+    tabs = tabs.map(remap);
+    if (active !== remap(active)) {
+      active = remap(active);
+      onactive(active);
+      view?.contentDOM.setAttribute('aria-label', active);
+    }
+    filter = '';
+    closeModal();
+    await refresh();
+    await invoke('session_tabs', { main, value: { active, tabs: $state.snapshot(tabs) } });
+  }
   async function removeEntry() {
     const { name, folder } = deletion;
     await flush();
@@ -781,6 +811,7 @@
     <nav class="file-tree" aria-label={i18n.t('editor.label2')}>
       <FileTree
         {main}
+        move={startMove}
         remove={(name, folder) => {
           notice = '';
           deletion = { name, folder };
@@ -995,6 +1026,7 @@
 {#if mode}<dialog
     use:modal
     class="atelier"
+    class:compact={mode === 'move'}
     oncancel={(e) => {
       e.preventDefault();
       closeModal();
@@ -1009,6 +1041,7 @@
             math: 'Palette mathématique',
             image: 'Ajouter une image',
             upload: 'Importer dans le projet',
+            move: 'Déplacer ou renommer',
             delete: 'Confirmer la suppression',
             media: mediaName,
           }[mode]}
@@ -1017,7 +1050,39 @@
       <button aria-label="Fermer l’atelier" onclick={closeModal}><Icon name="close" /></button>
     </header>
     <div class="atelier-body">
-      {#if mode === 'delete'}
+      {#if mode === 'move'}
+        <form
+          class="move-form"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void act(moveEntry);
+          }}
+        >
+          <small>Emplacement actuel · {moving.name}</small>
+          <label>
+            Dossier de destination<select bind:value={moving.parent} disabled={busy}>
+              <option value="">Racine du projet</option>
+              {#each folders.filter((f) => !moving.folder || !f.startsWith(moving.name + '/')) as folder (folder)}
+                <option value={folder}>{folder.slice(0, -1)}</option>
+              {/each}
+            </select>
+          </label>
+          <label>Nom<input required bind:value={moving.leaf} disabled={busy} /></label>
+          <bdi>/{moving.parent}{moving.leaf}</bdi>
+          <small>
+            Pensez à actualiser les chemins dans les commandes LaTeX qui utilisent cet élément.
+          </small>
+          <div class="actions">
+            <button type="button" disabled={busy} onclick={closeModal}>Annuler</button>
+            <button
+              class="solid"
+              disabled={busy || !moving.leaf.trim() || moving.name === moving.parent + moving.leaf}
+            >
+              Appliquer
+            </button>
+          </div>
+        </form>
+      {:else if mode === 'delete'}
         <p>Supprimer définitivement <strong>{deletion.name}</strong> du projet ?</p>
         {#if deletion.folder}<small>Seuls les dossiers vides peuvent être supprimés.</small>{/if}
         <div class="actions">
@@ -1126,6 +1191,27 @@
   </dialog>{/if}
 
 <style>
+  dialog.compact {
+    width: min(470px, 94vw);
+  }
+  .move-form {
+    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .move-form select {
+    max-width: 100%;
+    padding: 9px;
+  }
+  .move-form bdi {
+    color: var(--accent);
+    background: var(--soft);
+    padding: 10px;
+    border-radius: 8px;
+  }
+  .move-form .actions {
+    justify-content: flex-end;
+  }
+
   .section-label {
     font-size: 12px;
     color: var(--muted);

@@ -199,6 +199,44 @@ pub(crate) async fn create_folder(
     fs::create_dir_all(dir).map_err(message)
 }
 #[tauri::command]
+pub(crate) async fn move_entry(
+    name: String,
+    destination: String,
+    folder: bool,
+    service: State<'_, Arc<CompileService>>,
+) -> Result<(), String> {
+    let main = service
+        .selected_file()
+        .await?
+        .canonicalize()
+        .map_err(message)?;
+    let root = main.parent().ok_or("Dossier invalide")?;
+    let source = project_path(root, &name)?;
+    let target = project_path(root, &destination)?;
+    let canonical = source.canonicalize().map_err(message)?;
+    if main.starts_with(&canonical) || source.is_dir() != folder {
+        return Err("Source protégée ou introuvable.".into());
+    }
+    if !folder
+        && (!(allowed(&source) || is_image(&source)) || source.extension() != target.extension())
+    {
+        return Err("Conservez l’extension du fichier.".into());
+    }
+    let parent = target
+        .parent()
+        .ok_or("Destination invalide")?
+        .canonicalize()
+        .map_err(message)?;
+    if parent.starts_with(&canonical) {
+        return Err("Destination invalide.".into());
+    }
+    if target.try_exists().map_err(message)? {
+        return Err("Ce nom existe déjà dans ce dossier.".into());
+    }
+    fs::rename(source, target).map_err(message)
+}
+
+#[tauri::command]
 pub(crate) async fn remove_entry(
     name: String,
     folder: bool,

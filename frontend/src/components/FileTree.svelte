@@ -3,6 +3,7 @@
   import { SvelteMap } from 'svelte/reactivity';
   let {
     main,
+    move,
     remove,
     files,
     active,
@@ -11,6 +12,7 @@
     expanded = true,
   }: {
     main: string;
+    move: (name: string, folder: boolean) => void;
     remove: (name: string, folder: boolean) => void;
     files: string[];
     active: string;
@@ -38,7 +40,9 @@
     (x) => x.startsWith(base + folder + '/') && x !== base + folder + '/',
   )}
   <details class="subfolder" open={expanded}>
-    <summary><span class="branch-name">{folder}</span>{@render trash(base + folder, true)}</summary>
+    <summary>
+      <span class="branch-name">{folder}</span>{@render entryActions(base + folder, true)}
+    </summary>
     <div class="subtree">
       {#each [...new Set(paths.map((x) => x.slice((base + folder + '/').length).split('/')[0]))]
         .filter(Boolean)
@@ -52,8 +56,20 @@
     </div>
   </details>
 {/snippet}
-{#snippet trash(name: string, isFolder: boolean)}
-  {#if name !== main}
+{#snippet entryActions(name: string, isFolder: boolean)}
+  {#if name !== main && !(isFolder && main.startsWith(name + '/'))}
+    <button
+      class="remove-entry move-entry"
+      title={'Déplacer ou renommer ' + name}
+      aria-label={'Déplacer ou renommer ' + name}
+      onclick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        move(name, isFolder);
+      }}
+    >
+      <Icon name="move" />
+    </button>
     <button
       class="remove-entry"
       title={'Supprimer ' + name}
@@ -79,7 +95,7 @@
       <span class="filetype" aria-hidden="true">
         <Icon name={mediaName.test(name) ? 'image' : 'file'} />
       </span><bdi>{name}</bdi>
-    </button>{@render trash(full, false)}
+    </button>{@render entryActions(full, false)}
   </div>
 {/snippet}
 {#each entries as [name, folder] (name)}{#if folder}{@render branch(
@@ -100,7 +116,7 @@
   }
   summary {
     position: relative;
-    padding-right: 32px;
+    padding-right: 62px;
     overflow-wrap: anywhere;
     min-height: 32px;
   }
@@ -108,6 +124,9 @@
     position: absolute;
     right: 0;
     top: 0;
+  }
+  summary .move-entry {
+    right: 30px;
   }
   button.remove-entry {
     width: 30px;
@@ -120,6 +139,10 @@
   button.remove-entry:hover {
     color: var(--error);
     background: color-mix(in srgb, var(--error) 12%, transparent);
+  }
+  button.move-entry:hover {
+    background: var(--selected);
+    color: var(--accent);
   }
   @media (hover: hover) {
     .remove-entry {

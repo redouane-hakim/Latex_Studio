@@ -363,6 +363,54 @@ async function handle(cmd, a, p) {
         if ((await fs.mkdir(dir, { recursive: true })) === undefined)
           throw Error("Ce dossier existe déjà.");
       });
+    case "move_entry":
+      return p.serial(async () => {
+        const { name, destination, folder } = a;
+        const source = await p.file(name, { text: false });
+        const target = await p.file(destination, { text: false });
+        const items = await p.files(true);
+        const parent = path.posix.dirname(destination);
+        if (
+          !items.includes(folder ? name + "/" : name) ||
+          (parent !== "." && !items.includes(parent + "/"))
+        )
+          throw Error("Source ou dossier introuvable.");
+        if (
+          destination
+            .split("/")
+            .some((part) =>
+              ["node_modules", "target"].includes(part.toLowerCase()),
+            )
+        )
+          throw Error("Dossier réservé.");
+        if (
+          !folder &&
+          path.extname(name).toLowerCase() !==
+            path.extname(destination).toLowerCase()
+        )
+          throw Error("Conservez l’extension du fichier.");
+        const inside = (value) =>
+          value.toLowerCase() === source.toLowerCase() ||
+          value.toLowerCase().startsWith(source.toLowerCase() + path.sep);
+        if (inside(await p.file(p.main)))
+          throw Error("Le fichier maître est protégé.");
+        if (inside(target)) throw Error("Destination invalide.");
+        if ([...rooms.keys()].some(inside))
+          throw Error("Terminez la coédition avant de déplacer cet élément.");
+        if (
+          items.some(
+            (item) =>
+              item.replace(/\/$/, "").toLowerCase() ===
+              destination.toLowerCase(),
+          )
+        )
+          throw Error("Ce nom existe déjà dans ce dossier.");
+        const stat = await fs.lstat(target).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        if (stat) throw Error("Ce nom existe déjà dans ce dossier.");
+        await fs.rename(source, target);
+      });
     case "remove_entry":
       return p.serial(async () => {
         const folder = a.folder === true;

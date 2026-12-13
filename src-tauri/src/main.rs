@@ -61,6 +61,7 @@ fn main() {
             editor::import_image,
             editor::media,
             editor::create_folder,
+            editor::move_entry,
             editor::remove_entry,
             session::restore,
             session::session_tabs,
