@@ -1,5 +1,6 @@
 <script lang="ts">
   const paths = {
+    filter: 'M3 4h18l-7 8v6l-4 2v-8Z',
     file: 'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4',
     folderPlus: 'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM12 10v7m-3.5-3.5h7',
     upload: 'M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 16V3m-6 6 6-6 6 6',

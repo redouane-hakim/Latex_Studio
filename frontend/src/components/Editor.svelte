@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { i18n } from '../lib/i18n.svelte';
   import { invoke as call, localStudio, fileBase64, projectId } from '../lib/transport';
@@ -414,8 +414,31 @@
     }
   }
   let imageInput: HTMLInputElement;
-  let showFiles = $state(false),
-    adding = $state(false);
+  let adding = $state(false);
+  let filtering = $state(false);
+  let filterInput = $state<HTMLInputElement>();
+  let filterButton: HTMLButtonElement;
+  let nameInput = $state<HTMLInputElement>();
+  function closeFilter() {
+    filtering = false;
+    filter = '';
+  }
+  async function toggleFilter() {
+    if (filtering) {
+      closeFilter();
+      return;
+    }
+    adding = false;
+    filtering = true;
+    await tick();
+    filterInput?.focus();
+  }
+  async function toggleCreation() {
+    closeFilter();
+    adding = !adding;
+    await tick();
+    if (adding) nameInput?.focus();
+  }
   let refs = $state<{ key: string; kind: 'cite' | 'ref' }[]>([]);
   async function scanReferences() {
     await flush();
@@ -747,11 +770,7 @@
       });
   }}
 />
-<aside class="explorer" class:expanded={showFiles}>
-  <button class="mobile-tree" onclick={() => (showFiles = !showFiles)}>
-    {i18n.t('studio.visible')}
-    <Icon name="down" />
-  </button>
+<aside class="explorer">
   <div class="tree-content">
     <div class="pane-label">
       <span>{i18n.t('studio.files')}</span><button
@@ -762,11 +781,20 @@
       >
         <Icon name="upload" />
       </button><button
+        class="filter-toggle"
+        bind:this={filterButton}
+        aria-expanded={filtering}
+        aria-label="Filtrer les fichiers et dossiers"
+        title="Filtrer les fichiers et dossiers"
+        onclick={toggleFilter}
+      >
+        <Icon name="filter" />
+      </button><button
         disabled={busy}
         title="Créer un fichier ou un dossier"
         aria-label="Créer un fichier ou un dossier"
         aria-expanded={adding}
-        onclick={() => (adding = !adding)}
+        onclick={toggleCreation}
       >
         <Icon name="plus" />
       </button>
@@ -787,6 +815,7 @@
               aria-pressed={kindToCreate === k}
               onclick={() => {
                 kindToCreate = k;
+                nameInput?.focus();
                 fresh = '';
               }}
             >
@@ -796,18 +825,32 @@
             </button>{/each}
         </div>
         <input
+          bind:this={nameInput}
           bind:value={fresh}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') adding = false;
+          }}
           aria-label={kindToCreate === 'folder' ? 'Nom du dossier' : i18n.t('editor.label3')}
-          placeholder={kindToCreate === 'file' ? 'chapitres/intro.tex' : 'chapitres'}
+          placeholder={kindToCreate === 'file' ? 'Ex. chapitre.tex' : 'Ex. chapitres'}
         /><button disabled={!fresh || busy}>Créer</button>
-        {#if kindToCreate === 'file'}<small>.tex · .bib · .sty · .cls · .tikz · .json</small>{/if}
       </form>{/if}
-    <input
-      class="filter"
-      placeholder={i18n.t('editor.label1')}
-      bind:value={filter}
-      aria-label={i18n.t('editor.label1')}
-    />
+    {#if filtering}
+      <input
+        bind:this={filterInput}
+        type="search"
+        onkeydown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeFilter();
+            filterButton.focus();
+          }
+        }}
+        class="filter"
+        placeholder={i18n.t('editor.label1')}
+        bind:value={filter}
+        aria-label={i18n.t('editor.label1')}
+      />
+    {/if}
     <nav class="file-tree" aria-label={i18n.t('editor.label2')}>
       <FileTree
         {main}
@@ -1235,9 +1278,24 @@
     display: grid;
     gap: 8px;
   }
-  .new-source small {
-    color: var(--muted);
+  .filter-toggle[aria-expanded='true'] {
+    background: var(--selected);
+    color: var(--accent);
+    border-color: var(--accent);
   }
+  .explorer .pane-label {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .explorer .pane-label button {
+    padding: 5px;
+    min-width: 30px;
+    height: 32px;
+  }
+  .new-source input {
+    min-width: 0;
+  }
+
   .create-kind button[aria-pressed='true'] {
     background: var(--selected);
     color: var(--accent);
