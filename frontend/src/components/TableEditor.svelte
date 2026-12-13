@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import type { Cell, Format } from '../lib/assets';
   let { rows = $bindable(), format = $bindable() }: { rows: Cell[][]; format: Format } = $props();
   let r = $state(0),
@@ -6,6 +7,41 @@
     message = $state('');
   let width = $derived(rows[0]?.length ?? 0),
     cell = $derived(rows[r]?.[c]);
+  let scope = $state('cell');
+  function applyStyle(key: 'bold' | 'italic') {
+    const enabled = !cell?.[key];
+    rows.forEach((row, i) =>
+      row.forEach((item, j) => {
+        if (
+          (i === r && j === c) ||
+          scope === 'all' ||
+          (scope === 'row' && i === r) ||
+          (scope === 'column' && j === c)
+        )
+          item[key] = enabled;
+      }),
+    );
+  }
+  function transpose() {
+    const previous = rows;
+    rows = Array.from({ length: width }, (_, j) =>
+      previous.map((row) => row[j] ?? { content: '' }),
+    );
+    [r, c] = [c, r];
+    format.align = [];
+    format.header = false;
+  }
+  function copyRow() {
+    const row = rows[r];
+    if (row) {
+      rows.splice(
+        r + 1,
+        0,
+        row.map((item) => ({ ...item })),
+      );
+      r++;
+    }
+  }
   function addColumn() {
     for (const row of rows) row.push({ content: '' });
   }
@@ -39,17 +75,23 @@
 </script>
 
 <div class="tools">
-  <button onclick={addRow}>＋ Ligne</button><button onclick={addColumn}>＋ Colonne</button>
+  <button onclick={addRow}><Icon name="plus" /> Ligne</button><button onclick={addColumn}>
+    <Icon name="plus" /> Colonne
+  </button>
   <button
+    title="Supprimer la ligne"
+    aria-label={'Supprimer la ligne ' + (r + 1)}
     disabled={rows.length === 1}
     onclick={() => {
       rows.splice(r, 1);
       r = Math.min(r, rows.length - 1);
     }}
   >
-    − Ligne {r + 1}
+    <Icon name="trash" /> Ligne {r + 1}
   </button>
   <button
+    title="Supprimer la colonne"
+    aria-label={'Supprimer la colonne ' + (c + 1)}
     disabled={width === 1}
     onclick={() => {
       for (const row of rows) row.splice(c, 1);
@@ -57,27 +99,43 @@
       c = Math.min(c, width - 1);
     }}
   >
-    − Colonne {c + 1}
+    <Icon name="trash" /> Colonne {c + 1}
+  </button>
+  <button onclick={copyRow} title="Dupliquer la ligne"><Icon name="copy" /> Ligne active</button>
+  <button
+    onclick={transpose}
+    title="Échanger lignes et colonnes et réinitialiser les alignements et l’en-tête"
+  >
+    <Icon name="transpose" /> Transposer
   </button>
 </div>
 <div class="tools">
+  <label>
+    Style<select bind:value={scope}>
+      <option value="cell">Cellule</option><option value="row">Ligne</option><option value="column">
+        Colonne
+      </option><option value="all">Tout</option>
+    </select>
+  </label>
   {#if cell}<button
+      title="Gras"
       aria-label="Gras"
       aria-pressed={!!cell.bold}
       onclick={() => {
-        if (cell) cell.bold = !cell.bold;
+        applyStyle('bold');
       }}
     >
-      <b>G</b>
+      <Icon name="bold" />
     </button>
     <button
+      title="Italique"
       aria-label="Italique"
       aria-pressed={!!cell.italic}
       onclick={() => {
-        if (cell) cell.italic = !cell.italic;
+        applyStyle('italic');
       }}
     >
-      <i>I</i>
+      <Icon name="italic" />
     </button>{/if}
   <label>
     Colonne {c + 1}<select
@@ -114,7 +172,12 @@
     <tbody>
       {#each rows as row, i (i)}<tr>
           <th class:active={i === r}>{i + 1}</th>
-          {#each row as item, j (j)}<td>
+          {#each row as item, j (j)}<td
+              class:marked={scope === 'all' ||
+                (scope === 'row' && i === r) ||
+                (scope === 'column' && j === c) ||
+                (i === r && j === c)}
+            >
               <input
                 aria-label={i + 1 + ',' + (j + 1)}
                 bind:value={item.content}
@@ -142,6 +205,15 @@
 </small>
 
 <style>
+  .grid td.marked input:not([type='checkbox']) {
+    background: var(--selected);
+  }
+  thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
   .tools,
   .tools label {
     display: flex;

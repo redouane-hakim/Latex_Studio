@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onMount, tick } from 'svelte';
   import type Editor from './Editor.svelte';
   import type { CompileResult } from '../lib/api';
@@ -112,14 +113,14 @@
           disabled={!shown.length}
           onclick={() => visit(index <= 0 ? shown.length - 1 : index - 1)}
         >
-          ↑
+          <Icon name="up" />
         </button>
         <button
           aria-label="Message suivant"
           disabled={!shown.length}
           onclick={() => visit((index + 1) % shown.length)}
         >
-          ↓
+          <Icon name="down" />
         </button>
       </div>
       {#each shown as item, i (i)}

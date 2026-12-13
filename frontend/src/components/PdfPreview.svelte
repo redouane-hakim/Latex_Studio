@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import PdfSheet from './PdfSheet.svelte';
   import { tick } from 'svelte';
   import Thumbnail from './Thumbnail.svelte';
@@ -121,11 +122,11 @@
       </div>
       <div class="zoom">
         <button aria-label="Zoom −" disabled={zoom <= 0.5} onclick={() => (zoom -= 0.25)}>
-          −
+          <Icon name="minus" />
         </button><button title={i18n.t('studio.fit')} onclick={() => (zoom = 1)}>
           {Math.round(zoom * 100)} %
         </button><button aria-label="Zoom +" disabled={zoom >= 2} onclick={() => (zoom += 0.25)}>
-          ＋
+          <Icon name="plus" />
         </button>
       </div>{/if}
     {#if data && pageCount > 1}

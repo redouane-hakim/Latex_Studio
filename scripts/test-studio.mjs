@@ -51,7 +51,7 @@ try {
       (r) => r.url().endsWith("/api/compile_project"),
       { timeout: 180000 },
     );
-    await page.getByRole("button", { name: /▶ Compiler/ }).click();
+    await page.getByRole("button", { name: /Compiler/ }).click();
     return (await req).json();
   }
   const first = await compile();
@@ -66,10 +66,10 @@ try {
   if (process.env.LATEXED_SCREENSHOT)
     await page.screenshot({ path: process.env.LATEXED_SCREENSHOT });
   console.log("OK · PDF initial, rendu et téléchargement");
-  await page.getByRole("button", { name: "Code ▾" }).click();
+  await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Créer un tableau…" }).click();
   const atelier = page.getByRole("dialog");
-  await atelier.getByRole("button", { name: "＋ Colonne" }).click();
+  await atelier.getByRole("button", { name: "Colonne", exact:true }).click();
   const cell = atelier.getByLabel("2,2", { exact: true });
   await cell.focus();
   await cell.evaluate((input) => {
@@ -95,7 +95,7 @@ try {
   await atelier.getByLabel("1,3", { exact: true }).fill("Unité");
   await atelier.getByRole("button", { name: "Créer et insérer" }).click();
   await atelier.waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Code ▾" }).click();
+  await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Dessiner en TikZ…" }).click();
   const canvas = atelier.getByRole("button", { name: /Placer une forme/ });
   await canvas.click({ position: { x: 80, y: 60 } });

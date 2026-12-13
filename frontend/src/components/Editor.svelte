@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onMount, onDestroy } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { i18n } from '../lib/i18n.svelte';
@@ -31,6 +32,7 @@
     type Stroke,
     defaults,
     defaultStroke,
+    validLink,
   } from '../lib/assets';
   import FileTree from './FileTree.svelte';
   import { openSearchPanel, search as searchExtension } from '@codemirror/search';
@@ -553,14 +555,21 @@
         throw Error('Modèle de dessin non pris en charge.');
       const shapes = model.elements.filter((e): e is Shape => e.type !== 'arrow');
       const edges = model.elements.filter((e) => e.type === 'arrow');
+      const style = model.stroke ?? defaultStroke();
+      const manual =
+        edges.length > 0 &&
+        (edges.length !== shapes.length - 1 ||
+          edges.some((e, i) => e.from !== i || e.to !== i + 1));
+      if (manual || (style.links && model.arrows !== false))
+        style.links = edges.map(({ from, to }) => ({ from, to }));
       if (
-        edges.length &&
-        (edges.length !== shapes.length - 1 || edges.some((e, i) => e.from !== i || e.to !== i + 1))
+        style.links &&
+        (!Array.isArray(style.links) || style.links.some((link) => !validLink(link, shapes.length)))
       )
-        throw Error('Connexions personnalisées : éditez le JSON.');
+        throw Error('Liaison invalide.');
       items = shapes;
       arrows = model.arrows ?? edges.length > 0;
-      stroke = model.stroke ?? defaultStroke();
+      stroke = style;
       mode = 'draw';
     }
     asset = base.split('/').pop() ?? '';
@@ -646,23 +655,25 @@
 />
 <aside class="explorer" class:expanded={showFiles}>
   <button class="mobile-tree" onclick={() => (showFiles = !showFiles)}>
-    {i18n.t('studio.visible')} ▾
+    {i18n.t('studio.visible')}
+    <Icon name="down" />
   </button>
   <div class="tree-content">
     <div class="pane-label">
       <span>{i18n.t('studio.files')}</span>{#if localStudio}<button
+          class="upload-action"
           title="Téléverser une image ou un PDF"
           aria-label="Téléverser une image ou un PDF"
           onclick={() => pickUpload(false)}
         >
-          ↑
+          <Icon name="upload" />
         </button>{/if}<button
         disabled={busy}
         title={i18n.t('studio.addFile')}
         aria-label={i18n.t('studio.addFile')}
         onclick={() => (adding = !adding)}
       >
-        ＋
+        <Icon name="plus" />
       </button>
     </div>
     {#if adding}<form
@@ -758,7 +769,8 @@
   />
   {#if room}<div class="room-strip">
       <span>{i18n.t('studio.roomInfo')}</span><a href={room} target="_blank" rel="noreferrer">
-        {i18n.t('studio.roomOpen')} ↗
+        {i18n.t('studio.roomOpen')}
+        <Icon name="open" />
       </a><button onclick={() => act(stopRoom)}>{i18n.t('studio.roomStop')}</button>
     </div>{/if}
   {#if aiOpen}<section class="ai-panel">
@@ -827,7 +839,7 @@
           aria-label="Fermer le menu Code"
           onclick={() => (codeOpen = false)}
         >
-          ×
+          <Icon name="close" />
         </button>
       </div>
       {#each snippets as snippet, i (snippet)}<button onclick={() => addText(snippet)}>
@@ -844,18 +856,18 @@
           codeOpen = false;
         }}
       >
-        Palette mathématique…
-      </button><button onclick={() => begin('table')}>Créer un tableau…</button><button
-        onclick={() => begin('draw')}
-      >
-        Dessiner en TikZ…
+        <Icon name="math" /> Palette mathématique…
+      </button><button onclick={() => begin('table')}>
+        <Icon name="table" /> Créer un tableau…
+      </button><button onclick={() => begin('draw')}>
+        <Icon name="draw" /> Dessiner en TikZ…
       </button><button
         onclick={() => {
           codeOpen = false;
           mode = 'image';
         }}
       >
-        Ajouter une image…
+        <Icon name="image" /> Ajouter une image…
       </button>
     </div>{/if}
   <div bind:this={host} class="source" inert={busy || !!room}></div>
@@ -919,7 +931,7 @@
           }[mode]}
         </h2>
       </div>
-      <button aria-label="Fermer l’atelier" onclick={closeModal}>×</button>
+      <button aria-label="Fermer l’atelier" onclick={closeModal}><Icon name="close" /></button>
     </header>
     <div class="atelier-body">
       {#if mode === 'upload'}<form

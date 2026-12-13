@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { Shape, Stroke } from '../lib/assets';
+  import Icon from './Icon.svelte';
+  import { connections, type Shape, type Stroke } from '../lib/assets';
   let {
     items = $bindable(),
     arrows = $bindable(),
@@ -9,6 +10,26 @@
     moving = $state(false),
     kind = $state<Shape['type']>('rect');
   let node = $derived(items[selected]);
+  let links = $derived(connections(items.length, stroke.links));
+  function toggleLink(target: number) {
+    const edges = links.filter((e) => !(e.from === selected && e.to === target));
+    if (edges.length === links.length) edges.push({ from: selected, to: target });
+    stroke.links = edges;
+  }
+  function duplicate() {
+    if (!node) return;
+    items.push({
+      ...node,
+      x: node.x > 320 ? node.x - 50 : node.x + 50,
+      y: node.y > 130 ? node.y - 30 : node.y + 30,
+    });
+    selected = items.length - 1;
+  }
+  function align(axis: 'x' | 'y') {
+    if (!node) return;
+    const value = node[axis];
+    for (const item of items) item[axis] = value;
+  }
   let board: HTMLDivElement;
   let drag: { id: number; x: number; y: number } | undefined;
   function point(e: MouseEvent) {
@@ -55,7 +76,7 @@
       moving = false;
     }}
   >
-    ▭ Rectangle
+    <Icon name="rect" /> Rectangle
   </button>
   <button
     aria-pressed={!moving && kind === 'circle'}
@@ -64,7 +85,7 @@
       moving = false;
     }}
   >
-    ○ Cercle
+    <Icon name="circle" /> Cercle
   </button>
   <button
     aria-pressed={moving}
@@ -73,17 +94,46 @@
       moving = true;
     }}
   >
-    Déplacer une forme
+    <Icon name="move" /> Déplacer une forme
+  </button>
+  <button
+    title="Dupliquer la forme"
+    aria-label="Dupliquer la forme"
+    disabled={!node}
+    onclick={duplicate}
+  >
+    <Icon name="copy" />
+  </button>
+  <button
+    disabled={items.length < 2}
+    title="Aligner toutes les formes sur la hauteur de la sélection"
+    onclick={() => align('y')}
+  >
+    Aligner en ligne
+  </button>
+  <button
+    disabled={items.length < 2}
+    title="Aligner toutes les formes sur la colonne de la sélection"
+    onclick={() => align('x')}
+  >
+    En colonne
   </button>
   <button
     disabled={!node}
     onclick={() => {
+      if (stroke.links)
+        stroke.links = links
+          .filter((e) => e.from !== selected && e.to !== selected)
+          .map(({ from, to }) => ({
+            from: from > selected ? from - 1 : from,
+            to: to > selected ? to - 1 : to,
+          }));
       items.splice(selected, 1);
       selected = Math.max(0, selected - 1);
       if (!items.length) moving = false;
     }}
   >
-    Supprimer
+    <Icon name="trash" /> Supprimer
   </button>
 </div>
 <div class="layout">
@@ -108,8 +158,9 @@
             <path d="M0 0 L10 5 L0 10Z" fill="#344661" />
           </marker>
         </defs>
-        {#if arrows}{#each items.slice(1) as b, i (i)}
-            {@const a = items[i] ?? b}
+        {#if arrows}{#each links as edge, i (i)}
+            {@const a = items[edge.from] as Shape}
+            {@const b = items[edge.to] as Shape}
             {@const start = end(a, b)}
             {@const finish = end(b, a)}
             <line
@@ -154,10 +205,7 @@
         </button>
       {/each}
     </div>
-    <small>
-      Cliquez pour placer une forme. Faites-la glisser pour la déplacer. Les liens suivent l’ordre
-      de création.
-    </small>
+    <small> Cliquez pour placer une forme. Faites-la glisser pour la déplacer. </small>
   </div>
   <aside>
     {#if node}
@@ -198,6 +246,32 @@
     {/if}
     <label><input type="checkbox" bind:checked={arrows} /> Relier les formes</label>
     {#if arrows}
+      {#if items.length > 1}
+        <label>
+          Liens<select
+            value={stroke.links ? 'manual' : 'auto'}
+            onchange={(e) => {
+              if (e.currentTarget.value === 'auto') delete stroke.links;
+              else stroke.links = [];
+            }}
+          >
+            <option value="auto">En chaîne</option><option value="manual">Libres</option>
+          </select>
+        </label>
+        {#if stroke.links}
+          <div class="targets">
+            <strong>Depuis la forme {selected + 1}</strong>
+            {#each items as target, j (j)}{#if j !== selected}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={links.some((e) => e.from === selected && e.to === j)}
+                    onchange={() => toggleLink(j)}
+                  />{j + 1} · {target.text}
+                </label>
+              {/if}{/each}
+          </div>
+        {/if}{/if}
       <label>
         Sens<select bind:value={stroke.direction}>
           <option value="->">→ Direct</option><option value="<-">← Inverse</option><option
@@ -222,6 +296,14 @@
 </div>
 
 <style>
+  .targets {
+    max-height: 110px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
   .tools {
     display: flex;
     gap: 6px;
@@ -276,7 +358,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: grab;
-    border-radius: 2px;
+    border-radius: 6px;
   }
   .node.round {
     border-radius: 50%;

@@ -67,7 +67,24 @@ export function table(name: string, text: string | Cell[][], format = defaults()
   };
 }
 export type Shape = { type: 'rect' | 'circle'; x: number; y: number; text: string; size?: number };
-export type Stroke = { direction: '->' | '<-' | '<->' | '-'; weight: number; dashed: boolean };
+export type Link = { from: number; to: number };
+export function connections(count: number, links?: Link[]): Link[] {
+  return (
+    links ?? Array.from({ length: Math.max(0, count - 1) }, (_, from) => ({ from, to: from + 1 }))
+  );
+}
+export function validLink(link: Link, count: number) {
+  return (
+    link.from !== link.to &&
+    [link.from, link.to].every((n) => Number.isInteger(n) && n >= 0 && n < count)
+  );
+}
+export type Stroke = {
+  links?: Link[];
+  direction: '->' | '<-' | '<->' | '-';
+  weight: number;
+  dashed: boolean;
+};
 export function defaultStroke(): Stroke {
   return { direction: '->', weight: 0.6, dashed: false };
 }
@@ -110,7 +127,10 @@ export function drawing(name: string, elements: Shape[], arrows: boolean, stroke
     );
   });
   const edges = arrows
-    ? elements.slice(1).map((_, i) => ({ type: 'arrow' as const, from: i, to: i + 1 }))
+    ? connections(elements.length, stroke?.links).map((link) => {
+        if (!validLink(link, elements.length)) throw Error('Liaison invalide.');
+        return { type: 'arrow' as const, from: link.from, to: link.to };
+      })
     : [];
   const style = stroke
     ? stroke.direction + ',line width=' + stroke.weight + 'pt' + (stroke.dashed ? ',dashed' : '')

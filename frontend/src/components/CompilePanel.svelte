@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onMount } from 'svelte';
   import {
     cancelCompilation,
@@ -445,20 +446,18 @@
           fileMenu = !fileMenu;
         }}
       >
-        Fichier ▾
+        Fichier <Icon name="down" />
       </button>
       {#if fileMenu}<div class="menu-sheet">
-          {#if localStudio}<button onclick={() => void showProjects()}>Vos projets</button><button
-              onclick={() => menus('new')}
-            >
-              Nouveau projet
-            </button><button
+          {#if localStudio}<button onclick={() => void showProjects()}>
+              <Icon name="grid" /> Vos projets
+            </button><button onclick={() => menus('new')}> Nouveau projet </button><button
               onclick={() => {
                 fileMenu = false;
                 void change(() => invoke('choose_folder'));
               }}
             >
-              Ouvrir un dossier
+              <Icon name="folder" /> Ouvrir un dossier
             </button>{/if}
           <button
             onclick={() => {
@@ -476,14 +475,14 @@
                 zipInput.click();
               }}
             >
-              Importer un ZIP
+              <Icon name="upload" /> Importer un ZIP
             </button><button
               onclick={() => {
                 fileMenu = false;
                 void archive();
               }}
             >
-              Exporter le projet ZIP
+              <Icon name="download" /> Exporter le projet ZIP
             </button>{/if}
         </div>{/if}
     </div>
@@ -493,7 +492,7 @@
         editor?.menu('code');
       }}
     >
-      Code ▾
+      Code <Icon name="down" />
     </button>
     <button
       class="tool-trigger"
@@ -505,10 +504,12 @@
         toolsVisible = !toolsVisible;
       }}
     >
-      Outils ▾
+      Outils <Icon name="down" />
     </button>
     {#if toolsVisible}<ToolMenu action={toolAction} close={closeMenus} />{/if}
-    <button onclick={() => menus('settings')}>Réglages</button>
+    <button title="Réglages" aria-label="Réglages" onclick={() => menus('settings')}>
+      <Icon name="settings" />
+    </button>
     <button
       class="tree-switch"
       aria-pressed={!collapsed}
@@ -523,13 +524,15 @@
       {i18n.t('studio.packages')}
     </button>
     {#if compiling}<button class="run" onclick={cancel}>
-        ■ {i18n.t('compile.cancel')}
+        <Icon name="stop" />
+        {i18n.t('compile.cancel')}
       </button>{:else}<button
         class="run"
         disabled={!sourceName || opening || restoring}
         onclick={() => compile()}
       >
-        ▶ {i18n.t('compile.compile')}
+        <Icon name="play" />
+        {i18n.t('compile.compile')}
       </button>{/if}
   </header>
 {:else}<Projects
@@ -577,7 +580,7 @@
       aria-label={i18n.t('studio.close')}
       onclick={() => (panel = '')}
     >
-      ×
+      <Icon name="close" />
     </button>
     {#if panel === 'new'}
       <h2>{i18n.t('studio.new')}</h2>
@@ -814,7 +817,8 @@
               );
           }}
         >
-          {i18n.t('studio.pdf')} ↓
+          {i18n.t('studio.pdf')}
+          <Icon name="download" />
         </button>
       </div>
       {#if previewTab === 'lint'}{#key lintVersion + ':' + activeFile}<LintPanel
@@ -844,7 +848,8 @@
                       if (d.location) go(d.location);
                     }}
                   >
-                    ↗ {baseName(d.location.file)} · ligne {d.location.line}
+                    <Icon name="open" />
+                    {baseName(d.location.file)} · ligne {d.location.line}
                   </button>{/if}
               </div>{:else}<p>{i18n.t('studio.' + errorKind)}</p>{/each}
             <div class="actions">
@@ -874,6 +879,7 @@
     <span class:error={!!failure || !!errorKind}><i></i>{lastStatus}</span><button
       onclick={() => openLogs('compiler')}
     >
-      {i18n.t('studio.journal')} ↗
+      {i18n.t('studio.journal')}
+      <Icon name="open" />
     </button>
   </footer>{/if}

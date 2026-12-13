@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   type Entry = { id?: string; project?: string; name: string; directory?: string; opened?: number };
   let {
     projects,
@@ -33,7 +34,7 @@
 <div class="projects-home">
   <aside class="home-side">
     <div class="brand"><b>λ</b> LaTeXed <small>Studio</small></div>
-    <div class="nav-selected">▤ &nbsp; Vos projets</div>
+    <div class="nav-selected"><Icon name="folder" /> Vos projets</div>
     <small class="home-local">● &nbsp; Espace local</small>
   </aside>
   <section class="project-library">
@@ -47,16 +48,18 @@
           onclick={pick}
           title="Copier uniquement ce fichier dans un nouveau projet"
         >
-          Importer un .tex
+          <Icon name="upload" /> Importer un .tex
         </button>
         <button aria-expanded={imports} onclick={() => (imports = !imports)}>
-          Dossier / ZIP ▾
-        </button><button class="solid" onclick={create}>＋ Nouveau projet</button>
+          <Icon name="folder" /> Dossier / ZIP <Icon name="down" />
+        </button><button class="solid" onclick={create}><Icon name="plus" /> Nouveau projet</button>
       </div>
     </div>
     {#if imports}<div class="import-choices">
-        <button onclick={folder}> Ouvrir un dossier </button><button onclick={upload}>
-          Importer un ZIP
+        <button onclick={folder}> <Icon name="folder" /> Ouvrir un dossier </button><button
+          onclick={upload}
+        >
+          <Icon name="upload" /> Importer un ZIP
         </button>
       </div>{/if}
     <div class="library-filter">
@@ -65,16 +68,26 @@
         placeholder="Rechercher un projet"
         aria-label="Rechercher un projet"
         bind:value={query}
-      /><button aria-pressed={!grid} onclick={() => (grid = false)}>Liste</button><button
+      /><button
+        aria-pressed={!grid}
+        title="Liste"
+        aria-label="Liste"
+        onclick={() => (grid = false)}
+      >
+        <Icon name="list" />
+      </button><button
+        title="Grille"
+        aria-label="Grille"
         aria-pressed={grid}
         onclick={() => (grid = true)}
       >
-        Grille
+        <Icon name="grid" />
       </button>
     </div>
     <div class="list-heading">
       <button onclick={() => (alpha = !alpha)}>
-        {alpha ? 'Nom ↑' : 'Ouverts récemment'} ▾
+        {alpha ? 'Nom (A–Z)' : 'Ouverts récemment'}
+        <Icon name="down" />
       </button><span>{visible.length} projet{visible.length > 1 ? 's' : ''}</span>
     </div>
     <div class="project-entries" class:cards={grid}>
@@ -85,7 +98,7 @@
             <strong>{p.project ?? p.name}</strong><small>{p.name}</small>
           </span><span class="entry-date">
             {p.opened ? new Date(p.opened).toLocaleDateString('fr-FR') : ''}
-          </span><span aria-hidden="true">↗</span>
+          </span><span aria-hidden="true"><Icon name="open" /></span>
         </button>{:else}<p class="no-project">Aucun projet correspondant.</p>{/each}
     </div>
   </section>
