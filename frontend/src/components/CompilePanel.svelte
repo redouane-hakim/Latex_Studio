@@ -92,7 +92,7 @@
 
   import { LANGUAGES, isLanguage } from '../lib/i18n-core';
   let { theme = $bindable('dark') }: { theme?: string } = $props();
-  let home = $state(localStudio),
+  let home = $state(isDesktop()),
     fileMenu = $state(false),
     layout = $state('split'),
     engineChoice = $state('tectonic'),
@@ -220,7 +220,7 @@
   let masters = $state<string[]>([]);
   function toggle(key: string) {
     panel = panel === key ? '' : key;
-    if (panel === 'settings' && sourceName && localStudio) {
+    if (panel === 'settings' && sourceName && desktop) {
       void invoke<string[]>('files')
         .then((all) => (masters = all.filter((s) => s.toLowerCase().endsWith('.tex'))))
         .catch((e) => (failure = String(e)));
@@ -254,7 +254,7 @@
       mobilePane = layout === 'pdf' ? 'pdf' : 'source';
       configReady = true;
     }
-    if (localStudio)
+    if (desktop)
       void invoke<ProjectInfo[]>('recent_projects')
         .then((r) => (recent = r))
         .catch(() => {});
@@ -275,6 +275,7 @@
   }
   async function create() {
     await change(() => invoke('new_project', { title, template }));
+    if (!home) title = '';
   }
   async function archive() {
     try {
@@ -325,7 +326,13 @@
               }
             })
             .catch(() => () => {});
-      void invoke<ProjectInfo | null>('restore')
+      const startup = localStudio
+        ? invoke<ProjectInfo | null>('restore')
+        : invoke<ProjectInfo[]>('recent_projects').then((items) => {
+            recent = items;
+            return null;
+          });
+      void startup
         .then((file) => {
           if (file) return apply(file, localStudio && !file.direct);
         })
@@ -355,7 +362,10 @@
     if (compiling || opening || !sourceName) return;
     closeMenus();
     preparing = online;
-    progress = '';
+    progress =
+      !localStudio && online
+        ? 'Tectonic vérifie les paquets et télécharge les ressources manquantes…'
+        : '';
     if (panel !== 'packages') panel = '';
     errorKind = '';
     hasOlder = false;
@@ -363,6 +373,7 @@
     activeJob = job;
     failure = null;
     result = null;
+    const started = Date.now();
     const poll = localStudio
       ? setInterval(() => {
           void invoke<string>('build_progress')
@@ -371,7 +382,12 @@
             })
             .catch(() => {});
         }, 650)
-      : undefined;
+      : setInterval(() => {
+          if (activeJob !== job) return;
+          const seconds = Math.floor((Date.now() - started) / 1000);
+          const label = online ? 'Vérification des paquets et compilation' : 'Compilation locale';
+          progress = label + ' · ' + sourceName + ' · ' + seconds + ' s';
+        }, 1000);
     try {
       await editor?.flush();
       await settingsPending;
@@ -449,14 +465,13 @@
         Fichier <Icon name="down" />
       </button>
       {#if fileMenu}<div class="menu-sheet">
-          {#if localStudio}<button onclick={() => void showProjects()}>
+          {#if desktop}<button disabled={compiling || opening} onclick={() => void showProjects()}>
               <Icon name="grid" /> Vos projets
             </button>{/if}
           <button
             onclick={() => {
               fileMenu = false;
-              if (localStudio) menus('new');
-              else void create();
+              menus('new');
             }}
           >
             <Icon name="folderPlus" /> Nouveau projet
@@ -545,6 +560,7 @@
       </button>{/if}
   </header>
 {:else}<Projects
+    portable={localStudio}
     projects={recent}
     open={(p) => change(() => invoke('open_recent', { id: p.id }))}
     create={() => menus('new')}
@@ -606,15 +622,26 @@
           void create();
         }}
       >
-        <label>{i18n.t('studio.title')}<input required maxlength="70" bind:value={title} /></label>
         <label>
-          {i18n.t('studio.template')}<select bind:value={template}>
-            {#each ['note', 'article', 'arabic'] as key (key)}<option value={key}>
-                {i18n.t('studio.' + key)}
-              </option>{/each}
-          </select>
+          {i18n.t('studio.title')}<input
+            required={localStudio}
+            placeholder="New Project"
+            maxlength="70"
+            bind:value={title}
+          />
         </label>
-        <button class="solid" disabled={opening || !title.trim()}>{i18n.t('studio.create')}</button>
+        {#if localStudio}<label>
+            {i18n.t('studio.template')}<select bind:value={template}>
+              {#each ['note', 'article', 'arabic'] as key (key)}<option value={key}>
+                  {i18n.t('studio.' + key)}
+                </option>{/each}
+            </select>
+          </label>{:else}<p>
+            Un dossier avec main.tex sera créé dans Documents / LaTeXed Studio.
+          </p>{/if}
+        <button class="solid" disabled={opening || (localStudio && !title.trim())}>
+          {i18n.t('studio.create')}
+        </button>
       </form>
     {:else if panel === 'open'}
       <h2>{i18n.t('studio.project')}</h2>
@@ -724,19 +751,19 @@
                 Cache hors ligne
               </option>
             </select>
-          </label>{#if masters.length}<label>
-              {i18n.t('studio.master')}
-              <select
-                value={sourceName}
-                disabled={compiling || opening}
-                onchange={(e) => {
-                  const name = e.currentTarget.value;
-                  void change(() => invoke('set_master', { name }));
-                }}
-              >
-                {#each masters as n (n)}<option value={n}>{n}</option>{/each}
-              </select>
-            </label>{/if}{/if}
+          </label>{/if}{#if masters.length}<label>
+            {i18n.t('studio.master')}
+            <select
+              value={sourceName}
+              disabled={compiling || opening}
+              onchange={(e) => {
+                const name = e.currentTarget.value;
+                void change(() => invoke('set_master', { name }));
+              }}
+            >
+              {#each masters as n (n)}<option value={n}>{n}</option>{/each}
+            </select>
+          </label>{/if}
       </div>
       {#if project?.directory}<p>{i18n.t('studio.folder')} · <bdi>{project.directory}</bdi></p>{/if}
     {/if}

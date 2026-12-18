@@ -72,6 +72,8 @@ pub struct TectonicConfig {
     /// Dossier de cache des paquets (variable `TECTONIC_CACHE_DIR`). Un cache
     /// local rend les compilations suivantes possibles hors-ligne.
     pub cache_dir: Option<PathBuf>,
+    /// Configuration Fontconfig privée de l’installeur Windows.
+    pub font_config: Option<PathBuf>,
     /// Taille maximale conservée par flux de sortie.
     pub max_output_bytes: usize,
 }
@@ -83,6 +85,7 @@ impl TectonicConfig {
         Self {
             executable: executable.into(),
             cache_dir: None,
+            font_config: None,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
         }
     }
@@ -155,6 +158,18 @@ impl TectonicCompiler {
 
     fn environment(&self) -> Vec<(OsString, OsString)> {
         let mut env = filter_environment(std::env::vars_os());
+        if let Some(file) = &self.config.font_config {
+            env.push((
+                OsString::from("FONTCONFIG_FILE"),
+                file.as_os_str().to_owned(),
+            ));
+            if let Some(dir) = file.parent() {
+                env.push((
+                    OsString::from("FONTCONFIG_PATH"),
+                    dir.as_os_str().to_owned(),
+                ));
+            }
+        }
         if let Some(cache) = &self.config.cache_dir {
             env.push((
                 OsString::from("TECTONIC_CACHE_DIR"),
@@ -309,7 +324,10 @@ fn build_args(request: &CompileRequest) -> Vec<OsString> {
         .collect();
     args.push(request.output_dir.clone().into_os_string());
     args.extend(request.settings.args.iter().map(OsString::from));
-    args.push(request.main_file.clone().into_os_string());
+    // The process already runs in the source folder. Prefix names beginning with '-'.
+    let mut input = OsString::from("./");
+    input.push(request.main_file.file_name().unwrap_or_default());
+    args.push(input);
     args
 }
 
@@ -426,7 +444,7 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert_eq!(&args[..4], ["-X", "compile", "--untrusted", "--keep-logs"]);
-        assert_eq!(args.last().map(String::as_str), main.to_str());
+        assert_eq!(args.last().map(String::as_str), Some("./main.tex"));
     }
 
     #[test]

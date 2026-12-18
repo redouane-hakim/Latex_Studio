@@ -96,6 +96,7 @@ pub struct EngineStatus {
 
 #[derive(Debug, Default)]
 struct State {
+    root: Option<PathBuf>,
     source: Option<PathBuf>,
     running: Option<JobId>,
     last_pdf: Option<(JobId, PathBuf)>,
@@ -122,6 +123,15 @@ impl CompileService {
 
     /// Retient le fichier choisi par l'utilisateur.
     pub async fn select_source(&self, path: PathBuf) -> Result<SourceFile, CommandError> {
+        let root = path.parent().map(PathBuf::from).unwrap_or_default();
+        self.select_in_root(path, root).await
+    }
+
+    pub(crate) async fn select_in_root(
+        &self,
+        path: PathBuf,
+        root: PathBuf,
+    ) -> Result<SourceFile, CommandError> {
         let is_tex = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("tex"));
@@ -138,7 +148,13 @@ impl CompileService {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.state.lock().await.source = Some(path);
+        let mut state = self.state.lock().await;
+        if state.running.is_some() {
+            return Err(CommandError::new("busy", "Compilation en cours"));
+        }
+        state.source = Some(path);
+        state.root = Some(root);
+        state.last_pdf = None;
         Ok(SourceFile { name })
     }
 
@@ -156,10 +172,8 @@ impl CompileService {
         self.state
             .lock()
             .await
-            .source
-            .as_deref()
-            .and_then(std::path::Path::parent)
-            .map(std::path::Path::to_path_buf)
+            .root
+            .clone()
             .ok_or_else(|| "Choisissez le document principal".into())
     }
 
@@ -437,6 +451,21 @@ mod tests {
                 name: "main.tex".to_owned()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn nested_master_keeps_original_root() {
+        let f = fixture(MockBehavior::Succeed);
+        let root = f.source.parent().unwrap().to_owned();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let nested = root.join("docs/rapport.tex");
+        std::fs::write(&nested, "test").unwrap();
+        f.service
+            .select_in_root(nested.clone(), root.clone())
+            .await
+            .unwrap();
+        assert_eq!(f.service.project_root().await.unwrap(), root);
+        assert_eq!(f.service.selected_file().await.unwrap(), nested);
     }
 
     #[tokio::test]
