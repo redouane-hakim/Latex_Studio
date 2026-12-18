@@ -51,7 +51,7 @@ try {
       (r) => r.url().endsWith("/api/compile_project"),
       { timeout: 180000 },
     );
-    await page.getByRole("button", { name: /▶ Compiler/ }).click();
+    await page.getByRole("button", { name: /Compiler/ }).click();
     return (await req).json();
   }
   const first = await compile();
@@ -66,44 +66,104 @@ try {
   if (process.env.LATEXED_SCREENSHOT)
     await page.screenshot({ path: process.env.LATEXED_SCREENSHOT });
   console.log("OK · PDF initial, rendu et téléchargement");
-  await page.getByRole("button", { name: "Code ▾" }).click();
+  await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Créer un tableau…" }).click();
   const atelier = page.getByRole("dialog");
-  await atelier.getByRole("button", { name: "＋ Colonne" }).click();
+  await atelier.getByRole("button", { name: "Colonne", exact: true }).click();
+  const cell = atelier.getByLabel("2,2", { exact: true });
+  await cell.focus();
+  await cell.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "5\tkg\n7\tkg");
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  assert.equal(
+    await atelier.getByLabel("3,3", { exact: true }).inputValue(),
+    "kg",
+  );
+  const alignment = atelier.getByRole("combobox", { name: /Colonne 2/ });
+  assert.equal(await alignment.inputValue(), "l");
+  await alignment.selectOption("r");
+  await atelier.getByLabel("Bordures").selectOption("grid");
+  await atelier.getByLabel("En-tête").check();
   await atelier.getByLabel("1,3", { exact: true }).fill("Unité");
   await atelier.getByRole("button", { name: "Créer et insérer" }).click();
   await atelier.waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Code ▾" }).click();
+  await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Dessiner en TikZ…" }).click();
   const canvas = atelier.getByRole("button", { name: /Placer une forme/ });
   await canvas.click({ position: { x: 80, y: 60 } });
   await canvas.click({ position: { x: 200, y: 100 } });
   await atelier.getByRole("button", { name: "Déplacer une forme" }).click();
-  await canvas.click({ position: { x: 170, y: 80 } });
+  await atelier.getByLabel("Forme 1 A").click();
+  await canvas.click({ position: { x: 300, y: 80 } });
+  const shape = atelier.getByLabel("Forme 1 A");
+  const box = await shape.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    box.x + box.width / 2 + 60,
+    box.y + box.height / 2 + 40,
+  );
+  await page.mouse.up();
+  assert.ok((await shape.boundingBox()).x > box.x + 40);
+  await atelier.getByLabel("Sens").selectOption("<->");
+  await atelier.getByLabel("Pointillés").check();
+  await atelier.getByText("Code LaTeX").click();
+  assert.match(
+    await atelier.locator("pre").innerText(),
+    /<->,line width=0.6pt,dashed/,
+  );
   await atelier.getByRole("button", { name: "Créer et insérer" }).click();
   await atelier.waitFor({ state: "hidden" });
+  const generated = await compile();
+  assert.equal(generated.success, true, generated.log);
+  console.log("OK · compilation du tableau et du schéma TikZ");
   const imagePicker = page.waitForEvent("filechooser");
   await page
-    .getByRole("button", { name: "Téléverser une image ou un PDF" })
+    .getByRole("button", { name: "Importer des sources LaTeX ou des images" })
     .click();
-  await (
-    await imagePicker
-  ).setFiles({
-    name: "figure.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X5Z8AAAAASUVORK5CYII=",
-      "base64",
-    ),
-  });
-  await atelier.getByLabel("Chemin dans le projet").fill("figures/figure.png");
-  await atelier.getByRole("button", { name: "Importer le fichier" }).click();
+  const picker = await imagePicker;
+  assert.ok(picker.isMultiple());
+  assert.ok(!(await picker.element().getAttribute("accept")).includes("pdf"));
+  await picker.setFiles([
+    {
+      name: "figure.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X5Z8AAAAASUVORK5CYII=",
+        "base64",
+      ),
+    },
+    {
+      name: "annexe.tex",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Annexe"),
+    },
+  ]);
+  await atelier
+    .getByRole("button", { name: "Importer les 2 fichiers" })
+    .click();
   await atelier.waitFor({ state: "hidden" });
-  await page
-    .getByRole("button", { name: "figures/figure.png", exact: true })
-    .click();
+  const tree = page.getByRole("navigation", { name: "Ouvrir une source" });
+  await tree.getByRole("button", { name: "figure.png", exact: true }).click();
   await atelier.locator("img").waitFor();
   await atelier.getByRole("button", { name: "Fermer l’atelier" }).click();
+  await tree
+    .getByRole("button", { name: "Supprimer annexe.tex", exact: true })
+    .click();
+  await atelier.getByRole("button", { name: "Supprimer", exact: true }).click();
+  await atelier.waitFor({ state: "hidden" });
+  assert.equal(
+    await tree.getByRole("button", { name: "annexe.tex", exact: true }).count(),
+    0,
+  );
   await page.getByRole("button", { name: "Rechercher", exact: true }).click();
   await page.locator(".cm-panels-bottom .cm-search").waitFor();
   await page.locator(".cm-search input").first().press("Escape");
@@ -161,7 +221,7 @@ try {
   );
   await page
     .getByRole("navigation", { name: "Ouvrir une source" })
-    .getByRole("button", { name: /chapitres\/resultats\.tex/ })
+    .getByRole("button", { name: "chapitres/resultats.tex", exact: true })
     .click();
   await editor.click();
   await editor.press("Control+End");
@@ -251,6 +311,10 @@ try {
 \begin{document}
 This is is a test document ... with a repeated word.
 \textbf{Bold} and \textit{Italic} and \texttt{monospace}.
+\newpage
+Page deux
+\newpage
+Page trois
 \end{document}`;
   const downloads = path.join(data, "Downloads");
   await mkdir(downloads);
@@ -282,6 +346,25 @@ This is is a test document ... with a repeated word.
     for (let i = 0; i < px.length; i += 4) if (px[i + 3] && px[i] < 128) ink++;
     return ink > 75;
   });
+  await page.getByText("Masquer les miniatures").click();
+  assert.equal(await page.locator(".thumbs").count(), 0);
+  await page.getByText("Afficher les miniatures").click();
+  await page.locator(".thumbs button").nth(1).click();
+  await page.getByText("Défilement", { exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".stage .pdf-link").length === 3 &&
+      document.querySelector(".stage").scrollTop > 0,
+  );
+  await page
+    .locator(".stage")
+    .evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.waitForFunction(() =>
+    document.querySelector(".bar small")?.textContent.match(/3.*3/),
+  );
+  await page.getByText("Pages", { exact: true }).click();
+  assert.equal(await page.locator(".stage .pdf-link").count(), 1);
+  assert.match(await page.locator(".pager span").innerText(), /3.*3/);
   console.log("OK · imports isolés et rendu Latin Modern Roman");
   await page.getByRole("button", { name: "Masquer les fichiers" }).click();
   assert.equal(await page.locator(".explorer").isVisible(), false);

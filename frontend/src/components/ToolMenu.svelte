@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onMount } from 'svelte';
   import { invoke, localStudio } from '../lib/transport';
   let { action, close }: { action: (name: string) => void; close: () => void } = $props();
@@ -26,15 +27,15 @@
 <section class="tool-menu" aria-label="Outils de rédaction">
   <div class="menu-heading">
     <h2>Outils de rédaction</h2>
-    <button aria-label="Fermer les outils" onclick={close}>×</button>
+    <button aria-label="Fermer les outils" onclick={close}><Icon name="close" /></button>
   </div>
   <div class="tool-columns">
     <div>
       <h3>Créer et insérer</h3>
-      <button onclick={() => action('math')}>Palette mathématique</button>
-      <button onclick={() => action('table')}>Atelier Tableau</button>
-      <button onclick={() => action('draw')}>Atelier TikZ</button>
-      <button onclick={() => action('image')}>Ajouter une image</button>
+      <button onclick={() => action('math')}><Icon name="math" /> Palette mathématique</button>
+      <button onclick={() => action('table')}><Icon name="table" /> Atelier Tableau</button>
+      <button onclick={() => action('draw')}><Icon name="draw" /> Atelier TikZ</button>
+      <button onclick={() => action('image')}><Icon name="image" /> Ajouter une image</button>
       <h3>Document</h3>
       {#if localStudio}<button onclick={() => action('share')}>Coédition locale</button>{/if}
       <button onclick={() => action('packages')}>Paquets LaTeX</button><button
@@ -46,10 +47,14 @@
     <div>
       <h3>Vérifier le texte</h3>
       {#if localStudio}<button onclick={() => action('chktex')}>
-          ChkTeX · LaTeX <small>↗</small>
+          ChkTeX · LaTeX <small><Icon name="open" /></small>
         </button>{/if}
-      <button onclick={() => action('harper')}>Harper · Anglais <small>↗</small></button>
-      <button onclick={() => action('compiler')}>Journal de compilation <small>↗</small></button>
+      <button onclick={() => action('harper')}>
+        Harper · Anglais <small><Icon name="open" /></small>
+      </button>
+      <button onclick={() => action('compiler')}>
+        Journal de compilation <small><Icon name="open" /></small>
+      </button>
       <h3>Suggestions</h3>
       <button disabled={localStudio && !tools.texlab?.available} onclick={() => action('texlab')}>
         Complétion Texlab

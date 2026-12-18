@@ -357,6 +357,82 @@ async function handle(cmd, a, p) {
       return writeSettings(p, a.value);
     case "tree":
       return p.files(true);
+    case "create_folder":
+      return p.serial(async () => {
+        const dir = await p.file(a.name, { text: false });
+        if ((await fs.mkdir(dir, { recursive: true })) === undefined)
+          throw Error("Ce dossier existe déjà.");
+      });
+    case "move_entry":
+      return p.serial(async () => {
+        const { name, destination, folder } = a;
+        const source = await p.file(name, { text: false });
+        const target = await p.file(destination, { text: false });
+        const items = await p.files(true);
+        const parent = path.posix.dirname(destination);
+        if (
+          !items.includes(folder ? name + "/" : name) ||
+          (parent !== "." && !items.includes(parent + "/"))
+        )
+          throw Error("Source ou dossier introuvable.");
+        if (
+          destination
+            .split("/")
+            .some((part) =>
+              ["node_modules", "target"].includes(part.toLowerCase()),
+            )
+        )
+          throw Error("Dossier réservé.");
+        if (
+          !folder &&
+          path.extname(name).toLowerCase() !==
+            path.extname(destination).toLowerCase()
+        )
+          throw Error("Conservez l’extension du fichier.");
+        const inside = (value) =>
+          value.toLowerCase() === source.toLowerCase() ||
+          value.toLowerCase().startsWith(source.toLowerCase() + path.sep);
+        if (inside(await p.file(p.main)))
+          throw Error("Le fichier maître est protégé.");
+        if (inside(target)) throw Error("Destination invalide.");
+        if ([...rooms.keys()].some(inside))
+          throw Error("Terminez la coédition avant de déplacer cet élément.");
+        if (
+          items.some(
+            (item) =>
+              item.replace(/\/$/, "").toLowerCase() ===
+              destination.toLowerCase(),
+          )
+        )
+          throw Error("Ce nom existe déjà dans ce dossier.");
+        const stat = await fs.lstat(target).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        if (stat) throw Error("Ce nom existe déjà dans ce dossier.");
+        await fs.rename(source, target);
+      });
+    case "remove_entry":
+      return p.serial(async () => {
+        const folder = a.folder === true;
+        const media = /\.(png|jpe?g|pdf)$/i.test(a.name);
+        const file = await p.file(a.name, { text: !folder && !media });
+        if (folder) {
+          try {
+            await fs.rmdir(file);
+          } catch (e) {
+            if (["ENOTEMPTY", "EEXIST"].includes(e.code))
+              throw Error("Videz le dossier avant de le supprimer.");
+            throw e;
+          }
+          return;
+        }
+        const canonical = (value) => path.resolve(value).toLowerCase();
+        if (canonical(file) === canonical(await p.file(p.main)))
+          throw Error("Le fichier maître est protégé.");
+        if ([...rooms.keys()].some((f) => canonical(f) === canonical(file)))
+          throw Error("Terminez la coédition avant de supprimer ce fichier.");
+        await fs.unlink(file);
+      });
     case "media": {
       if (!/\.(png|jpe?g|pdf)$/i.test(a.name)) throw Error("Format inconnu.");
       const filename = await p.file(a.name, { text: false });
@@ -407,17 +483,15 @@ async function handle(cmd, a, p) {
       return exportZip(p.root);
     case "import_image": {
       const suffix = path.extname(a.name).toLowerCase();
-      if (![".png", ".jpg", ".jpeg", ".pdf"].includes(suffix))
+      if (![".png", ".jpg", ".jpeg"].includes(suffix))
         throw Error("Format d’image non pris en charge.");
-      const name = cleanName(
-        a.destination || "Images/" + path.basename(a.name),
-      );
+      const name = cleanName(a.destination || path.basename(a.name));
       if (path.extname(name).toLowerCase() !== suffix)
         throw Error("Conservez l’extension du fichier.");
       const loc = await p.file(name, { text: false });
       await fs.mkdir(path.dirname(loc), { recursive: true });
       try {
-        await fs.writeFile(loc, Buffer.from(a.bytes, "base64"), { flag: "wx" });
+        await atomic(loc, Buffer.from(a.bytes, "base64"), { create: true });
       } catch (e) {
         if (e.code === "EEXIST")
           throw Error("Ce fichier existe déjà. Choisissez un autre nom.");

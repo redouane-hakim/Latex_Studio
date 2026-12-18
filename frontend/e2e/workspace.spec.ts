@@ -60,7 +60,7 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
   await page.getByRole('button', { name: 'Atelier Tableau', exact: true }).click();
   await page.getByRole('button', { name: 'Créer et insérer' }).click();
   await expect(page.locator('.cm-content')).toContainText('Tableau/tableau.tex');
-  await page.getByRole('button', { name: /▶ Compiler/ }).click();
+  await page.getByRole('button', { name: /Compiler/ }).click();
   await expect(page.getByText(/Compilation réussie/)).toBeVisible();
   await expect(page.locator('canvas.sheet')).toBeVisible();
   await expect
@@ -68,7 +68,7 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
     .toBeGreaterThan(300);
   await page
     .getByRole('navigation', { name: 'Ouvrir une source' })
-    .getByRole('button', { name: /Tableau\/tableau\.tex/ })
+    .getByRole('button', { name: 'Tableau/tableau.tex', exact: true })
     .click();
   await expect(page.locator('.cm-content')).toContainText('begin{tabular}');
 });

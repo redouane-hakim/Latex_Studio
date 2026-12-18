@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import Icon from './Icon.svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { i18n } from '../lib/i18n.svelte';
   import { invoke as call, localStudio, fileBase64, projectId } from '../lib/transport';
@@ -20,7 +21,20 @@
   });
   import { StreamLanguage } from '@codemirror/language';
   import { stex } from '@codemirror/legacy-modes/mode/stex';
-  import { drawing, table, type Shape } from '../lib/assets';
+  import TableEditor from './TableEditor.svelte';
+  import TikzEditor from './TikzEditor.svelte';
+  import {
+    drawing,
+    table,
+    type Shape,
+    type Cell,
+    type Format,
+    type Stroke,
+    defaults,
+    defaultStroke,
+    validLink,
+  } from '../lib/assets';
+  import InsertMenu from './InsertMenu.svelte';
   import FileTree from './FileTree.svelte';
   import { openSearchPanel, search as searchExtension } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
@@ -45,8 +59,10 @@
   let mediaFiles = $state<string[]>([]),
     mediaUrl = $state(''),
     mediaName = $state(''),
-    uploadFile = $state<File | null>(null),
-    targetName = $state(''),
+    folders = $state<string[]>([]),
+    uploads = $state<{ file: File; destination: string; error: string }[]>([]),
+    deletion = $state({ name: '', folder: false }),
+    kindToCreate = $state('file'),
     insertAfterUpload = $state(false);
   let codeOpen = $state(false),
     findAll = $state(false);
@@ -84,11 +100,17 @@
   function pickUpload(insert: boolean) {
     insertAfterUpload = insert;
     codeOpen = false;
-    if (localStudio) imageInput.click();
-    else void act(image);
+    imageInput.accept = insert
+      ? '.png,.jpg,.jpeg'
+      : '.tex,.bib,.sty,.cls,.tikz,.json,.png,.jpg,.jpeg';
+    imageInput.multiple = !insert;
+    imageInput.click();
   }
   function closeModal() {
+    if (busy && uploads.length && mode === 'upload') return;
+    if (mode === 'move' || mode === 'delete' || mode === 'upload') notice = '';
     mode = '';
+    uploads = [];
     if (mediaUrl) {
       URL.revokeObjectURL(mediaUrl);
       mediaUrl = '';
@@ -102,11 +124,6 @@
       },
     };
   }
-  function moveShape(index: number, x: number, y: number) {
-    items = items.map((it, i) => (i === index ? { ...it, x, y } : it));
-  }
-  let selected = $state(-1),
-    editingShapes = $state(false);
   const scope = projectId;
   const invoke = <T,>(name: string, args: Record<string, unknown> = {}) =>
     call<T>(name, args, scope);
@@ -134,9 +151,9 @@
     filter = $state('');
   let mode = $state(''),
     asset = $state('exemple'),
-    data = $state('Nom;Valeur\nA;1'),
-    label = $state('A'),
-    shape = $state<Shape['type']>('rect'),
+    rows = $state<Cell[][]>([]),
+    format = $state(defaults()),
+    stroke = $state(defaultStroke()),
     items = $state<Shape[]>([]),
     arrows = $state(true);
   let query = $state(''),
@@ -283,11 +300,21 @@
     if (!suggestions.length) notice = 'Texlab · 0';
   }
   let pending: Promise<void> = Promise.resolve();
-  const snippets = [
-    '\\section{}',
-    '\\begin{equation}\n  E=mc^2\n\\end{equation}',
-    '\\begin{itemize}\n  \\item \n\\end{itemize}',
-  ];
+  function insertTemplate(value: string) {
+    if (!view || room) return;
+    const { from, to } = view.state.selection.main;
+    const slot = value.indexOf('§');
+    const selection = view.state.sliceDoc(from, to);
+    const insert = value.replace('§', () => selection);
+    const anchor = slot < 0 ? from + insert.length : from + slot;
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor, head: slot < 0 ? anchor : anchor + selection.length },
+      scrollIntoView: true,
+    });
+    codeOpen = false;
+    view.focus();
+  }
   const outline = $derived(
     content.split('\n').flatMap((s, i) => {
       const m = s.match(/\\(?:chapter|(?:sub)*section)\*?\{([^}]+)/);
@@ -310,7 +337,8 @@
   async function refresh() {
     const all = await invoke<string[]>(localStudio ? 'tree' : 'files');
     mediaFiles = all.filter((n) => /\.(png|jpe?g|pdf)$/i.test(n));
-    names = all.filter((n) => !mediaFiles.includes(n));
+    folders = all.filter((n) => n.endsWith('/'));
+    names = all.filter((n) => !n.endsWith('/') && !mediaFiles.includes(n));
   }
   async function open(name: string) {
     await flush();
@@ -386,8 +414,31 @@
     }
   }
   let imageInput: HTMLInputElement;
-  let showFiles = $state(false),
-    adding = $state(false);
+  let adding = $state(false);
+  let filtering = $state(false);
+  let filterInput = $state<HTMLInputElement>();
+  let filterButton: HTMLButtonElement;
+  let nameInput = $state<HTMLInputElement>();
+  function closeFilter() {
+    filtering = false;
+    filter = '';
+  }
+  async function toggleFilter() {
+    if (filtering) {
+      closeFilter();
+      return;
+    }
+    adding = false;
+    filtering = true;
+    await tick();
+    filterInput?.focus();
+  }
+  async function toggleCreation() {
+    closeFilter();
+    adding = !adding;
+    await tick();
+    if (adding) nameInput?.focus();
+  }
   let refs = $state<{ key: string; kind: 'cite' | 'ref' }[]>([]);
   async function scanReferences() {
     await flush();
@@ -438,19 +489,85 @@
     addText('\\includegraphics[width=0.8\\linewidth]{' + name + '}');
     await flush();
   }
-  async function image(file?: File) {
-    if (localStudio && !file) {
-      imageInput.click();
-      return;
+  async function importFiles() {
+    const failed: typeof uploads = [];
+    let inserted = '';
+    for (const entry of uploads) {
+      const { file, destination } = entry;
+      try {
+        const ext = file.name.match(/\.[^.]+$/)?.[0]?.toLowerCase();
+        if (!ext || !destination.toLowerCase().endsWith(ext))
+          throw Error('Conservez l’extension originale.');
+        if ([...names, ...mediaFiles].includes(destination)) throw Error('Ce nom existe déjà.');
+        if (['.png', '.jpg', '.jpeg'].includes(ext)) {
+          if (file.size > 64 * 1024 * 1024) throw Error('Image supérieure à 64 Mio.');
+          const bytes = localStudio
+            ? await fileBase64(file)
+            : Array.from(new Uint8Array(await file.arrayBuffer()));
+          await invoke('import_image', { name: file.name, destination, bytes });
+          if (insertAfterUpload) inserted = destination;
+        } else {
+          if (
+            insertAfterUpload ||
+            !['.tex', '.bib', '.sty', '.cls', '.tikz', '.json'].includes(ext)
+          )
+            throw Error('Format non pris en charge.');
+          if (file.size > 8 * 1024 * 1024) throw Error('Source supérieure à 8 Mio.');
+          const content = new TextDecoder('utf-8', { fatal: true }).decode(
+            await file.arrayBuffer(),
+          );
+          await invoke('save', { name: destination, original: null, content });
+        }
+      } catch (error) {
+        failed.push({ ...entry, error: String(error) });
+      }
     }
-    const path = await invoke<string | null>(
-      'import_image',
-      file ? { name: file.name, destination: targetName, bytes: await fileBase64(file) } : {},
-    );
-    if (path) await refresh();
-    if (path && view && (insertAfterUpload || !localStudio)) {
-      await useImage(path);
+    uploads = failed;
+    await refresh();
+    if (!failed.length) {
+      closeModal();
+      if (inserted) await useImage(inserted);
     }
+  }
+  let moving = $state({ name: '', folder: false, parent: '', leaf: '' });
+  function startMove(name: string, folder: boolean) {
+    const split = name.lastIndexOf('/') + 1;
+    moving = { name, folder, parent: name.slice(0, split), leaf: name.slice(split) };
+    notice = '';
+    mode = 'move';
+  }
+  async function moveEntry() {
+    const { name, folder, parent, leaf } = moving;
+    const destination = parent + leaf;
+    if (!leaf.trim() || /[\\/]/.test(leaf)) throw Error('Choisissez un nom sans séparateur.');
+    if (!folder && name.slice(name.lastIndexOf('.')) !== leaf.slice(leaf.lastIndexOf('.')))
+      throw Error('Conservez l’extension du fichier.');
+    const remap = (value: string) =>
+      value === name || (folder && value.startsWith(name + '/'))
+        ? destination + value.slice(name.length)
+        : value;
+    await flush();
+    await invoke('move_entry', { name, destination, folder });
+    tabs = tabs.map(remap);
+    if (active !== remap(active)) {
+      active = remap(active);
+      onactive(active);
+      view?.contentDOM.setAttribute('aria-label', active);
+    }
+    filter = '';
+    closeModal();
+    await refresh();
+    await invoke('session_tabs', { main, value: { active, tabs: $state.snapshot(tabs) } });
+  }
+  async function removeEntry() {
+    const { name, folder } = deletion;
+    await flush();
+    if (name === active) await open(main);
+    await invoke('remove_entry', { name, folder });
+    tabs = tabs.filter((n) => n !== name);
+    closeModal();
+    await refresh();
+    await invoke('session_tabs', { main, value: { active, tabs: $state.snapshot(tabs) } });
   }
   async function recover() {
     await flush();
@@ -458,17 +575,27 @@
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: previous } });
   }
   async function create() {
+    if (kindToCreate === 'file' && !/\.(tex|bib|sty|cls|tikz|json)$/i.test(fresh))
+      throw Error('Précisez une extension valide, par exemple chapitre.tex.');
+    if (kindToCreate === 'folder') {
+      await invoke('create_folder', { name: fresh });
+      await refresh();
+      fresh = '';
+      return;
+    }
     await invoke('save', { name: fresh, original: null, content: '' });
     await refresh();
     await open(fresh);
     fresh = '';
   }
-  type Cell = { content: string; [key: string]: unknown };
   type AssetModel = {
     version: number;
     name: string;
     environment?: string;
     rows?: Cell[][];
+    format?: Format;
+    stroke?: Stroke;
+    arrows?: boolean;
     library?: string;
     elements?: (Shape | { type: 'arrow'; from: number; to: number })[];
     [key: string]: unknown;
@@ -476,20 +603,32 @@
   let edited = $state<{ base: string; json: string; tex: string | null; model: AssetModel } | null>(
     null,
   );
-  let grid = $derived(data.split('\n').map((row) => row.split(';')));
-  function setCell(r: number, c: number, value: string) {
-    const copy = grid.map((row) => [...row]);
-    if (copy[r]) copy[r][c] = value;
-    data = copy.map((row) => row.join(';')).join('\n');
+  let source = $derived.by(() => {
+    try {
+      return mode === 'table'
+        ? table(asset, rows, format).tex
+        : mode === 'draw'
+          ? drawing(asset, items, arrows, stroke).tex
+          : '';
+    } catch {
+      return '';
+    }
+  });
+  let copied = $state('');
+  async function copyCode() {
+    await navigator.clipboard.writeText(source);
+    copied = 'Copié';
+    setTimeout(() => (copied = ''), 1500);
   }
   function begin(kind: string) {
     edited = null;
     codeOpen = false;
 
-    selected = -1;
-    editingShapes = false;
+    format = defaults();
+    stroke = defaultStroke();
+    arrows = true;
     asset = kind === 'table' ? 'tableau' : 'schema';
-    data = 'Nom;Valeur\nA;1';
+    rows = table(asset, 'Nom;Valeur\nA;1').model.rows;
     items = [];
     mode = kind;
   }
@@ -505,14 +644,17 @@
       if (
         model.environment !== 'tabular' ||
         !Array.isArray(model.rows) ||
+        !model.rows[0]?.length ||
         model.rows.some(
           (row) =>
             !Array.isArray(row) ||
-            row.some((c) => typeof c.content !== 'string' || /[;\n]/.test(c.content)),
+            row.length !== model.rows?.[0]?.length ||
+            row.some((c) => typeof c.content !== 'string' || /[\n]/.test(c.content)),
         )
       )
         throw Error('Ce modèle doit être édité dans la source JSON.');
-      data = model.rows.map((row) => row.map((c) => c.content).join(';')).join('\n');
+      rows = model.rows;
+      format = model.format ?? defaults();
       mode = 'table';
     } else {
       if (
@@ -530,13 +672,21 @@
         throw Error('Modèle de dessin non pris en charge.');
       const shapes = model.elements.filter((e): e is Shape => e.type !== 'arrow');
       const edges = model.elements.filter((e) => e.type === 'arrow');
+      const style = model.stroke ?? defaultStroke();
+      const manual =
+        edges.length > 0 &&
+        (edges.length !== shapes.length - 1 ||
+          edges.some((e, i) => e.from !== i || e.to !== i + 1));
+      if (manual || (style.links && model.arrows !== false))
+        style.links = edges.map(({ from, to }) => ({ from, to }));
       if (
-        edges.length &&
-        (edges.length !== shapes.length - 1 || edges.some((e, i) => e.from !== i || e.to !== i + 1))
+        style.links &&
+        (!Array.isArray(style.links) || style.links.some((link) => !validLink(link, shapes.length)))
       )
-        throw Error('Connexions personnalisées : éditez le JSON.');
+        throw Error('Liaison invalide.');
       items = shapes;
-      arrows = edges.length > 0;
+      arrows = model.arrows ?? edges.length > 0;
+      stroke = style;
       mode = 'draw';
     }
     asset = base.split('/').pop() ?? '';
@@ -547,14 +697,10 @@
       throw Error('Utilisez des lettres latines, chiffres, tirets ou underscores.');
     const isTable = mode === 'table',
       base = (isTable ? 'Tableau/' : 'TikZ/') + asset;
-    const result = isTable ? table(asset, data) : drawing(asset, items, arrows);
+    const result = isTable ? table(asset, rows, format) : drawing(asset, items, arrows, stroke);
     if (!isTable) await requirePackage('tikz');
     const prior = edited?.base === base ? edited : null;
     const merged = { ...prior?.model, ...result.model };
-    if ('rows' in merged && Array.isArray(merged.rows))
-      merged.rows = merged.rows.map((row, r) =>
-        row.map((c: Cell, i: number) => ({ ...prior?.model.rows?.[r]?.[i], ...c })),
-      );
     const json = base + (isTable ? '.tab.json' : '.tikz.json'),
       saved = JSON.stringify(merged, null, 2);
     await invoke('save', { name: json, original: prior?.json ?? null, content: saved });
@@ -564,7 +710,26 @@
       original: prior?.tex ?? null,
       content: result.tex,
     });
-    if (!prior && view) view.dispatch(view.state.replaceSelection('\\input{' + base + '.tex}'));
+    if (!prior && view) {
+      const input = '\\input{' + base + '.tex}';
+      const doc = view.state.doc.toString();
+      const start = /^[ \t]*\\begin\s*\{document\}/m.exec(doc);
+      const end = /^[ \t]*\\end\s*\{document\}/m.exec(doc);
+      const { from, to } = view.state.selection.main;
+      if (
+        start &&
+        end &&
+        start.index < end.index &&
+        (from < start.index + start[0].length || to > end.index)
+      ) {
+        const insert = '\n' + input + '\n';
+        view.dispatch({
+          changes: { from: end.index, insert },
+          selection: { anchor: end.index + insert.length },
+          scrollIntoView: true,
+        });
+      } else view.dispatch(view.state.replaceSelection(input));
+    }
     await flush();
     await refresh();
     mode = '';
@@ -605,25 +770,33 @@
       });
   }}
 />
-<aside class="explorer" class:expanded={showFiles}>
-  <button class="mobile-tree" onclick={() => (showFiles = !showFiles)}>
-    {i18n.t('studio.visible')} ▾
-  </button>
+<aside class="explorer">
   <div class="tree-content">
     <div class="pane-label">
-      <span>{i18n.t('studio.files')}</span>{#if localStudio}<button
-          title="Téléverser une image ou un PDF"
-          aria-label="Téléverser une image ou un PDF"
-          onclick={() => pickUpload(false)}
-        >
-          ↑
-        </button>{/if}<button
-        disabled={busy}
-        title={i18n.t('studio.addFile')}
-        aria-label={i18n.t('studio.addFile')}
-        onclick={() => (adding = !adding)}
+      <span>{i18n.t('studio.files')}</span><button
+        class="upload-action"
+        title="Importer des sources LaTeX ou des images"
+        aria-label="Importer des sources LaTeX ou des images"
+        onclick={() => pickUpload(false)}
       >
-        ＋
+        <Icon name="upload" />
+      </button><button
+        class="filter-toggle"
+        bind:this={filterButton}
+        aria-expanded={filtering}
+        aria-label="Filtrer les fichiers et dossiers"
+        title="Filtrer les fichiers et dossiers"
+        onclick={toggleFilter}
+      >
+        <Icon name="filter" />
+      </button><button
+        disabled={busy}
+        title="Créer un fichier ou un dossier"
+        aria-label="Créer un fichier ou un dossier"
+        aria-expanded={adding}
+        onclick={toggleCreation}
+      >
+        <Icon name="plus" />
       </button>
     </div>
     {#if adding}<form
@@ -636,21 +809,58 @@
           });
         }}
       >
+        <div class="create-kind">
+          {#each ['file', 'folder'] as k (k)}<button
+              type="button"
+              aria-pressed={kindToCreate === k}
+              onclick={() => {
+                kindToCreate = k;
+                nameInput?.focus();
+                fresh = '';
+              }}
+            >
+              <Icon name={k === 'file' ? 'file' : 'folderPlus'} />{k === 'file'
+                ? 'Fichier'
+                : 'Dossier'}
+            </button>{/each}
+        </div>
         <input
+          bind:this={nameInput}
           bind:value={fresh}
-          aria-label={i18n.t('editor.label3')}
-          placeholder="chapitre.tex"
-        /><button disabled={!fresh || busy}>{i18n.t('editor.label4')}</button>
+          onkeydown={(e) => {
+            if (e.key === 'Escape') adding = false;
+          }}
+          aria-label={kindToCreate === 'folder' ? 'Nom du dossier' : i18n.t('editor.label3')}
+          placeholder={kindToCreate === 'file' ? 'Ex. chapitre.tex' : 'Ex. chapitres'}
+        /><button disabled={!fresh || busy}>Créer</button>
       </form>{/if}
-    <input
-      class="filter"
-      placeholder={i18n.t('editor.label1')}
-      bind:value={filter}
-      aria-label={i18n.t('editor.label1')}
-    />
+    {#if filtering}
+      <input
+        bind:this={filterInput}
+        type="search"
+        onkeydown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeFilter();
+            filterButton.focus();
+          }
+        }}
+        class="filter"
+        placeholder={i18n.t('editor.label1')}
+        bind:value={filter}
+        aria-label={i18n.t('editor.label1')}
+      />
+    {/if}
     <nav class="file-tree" aria-label={i18n.t('editor.label2')}>
       <FileTree
-        files={[...names, ...mediaFiles].filter((n) =>
+        {main}
+        move={startMove}
+        remove={(name, folder) => {
+          notice = '';
+          deletion = { name, folder };
+          mode = 'delete';
+        }}
+        files={[...names, ...mediaFiles, ...folders].filter((n) =>
           n.toLowerCase().includes(filter.toLowerCase()),
         )}
         {active}
@@ -705,13 +915,15 @@
   <input
     hidden
     bind:this={imageInput}
-    accept=".jpg,.jpeg,.png,.pdf"
     type="file"
     onchange={(e) => {
-      const f = e.currentTarget.files?.[0];
-      if (f) {
-        uploadFile = f;
-        targetName = 'Images/' + f.name;
+      uploads = Array.from(e.currentTarget.files ?? [], (file) => ({
+        file,
+        destination: file.name,
+        error: '',
+      }));
+      if (uploads.length) {
+        notice = '';
         mode = 'upload';
       }
       e.currentTarget.value = '';
@@ -719,7 +931,8 @@
   />
   {#if room}<div class="room-strip">
       <span>{i18n.t('studio.roomInfo')}</span><a href={room} target="_blank" rel="noreferrer">
-        {i18n.t('studio.roomOpen')} ↗
+        {i18n.t('studio.roomOpen')}
+        <Icon name="open" />
       </a><button onclick={() => act(stopRoom)}>{i18n.t('studio.roomStop')}</button>
     </div>{/if}
   {#if aiOpen}<section class="ai-panel">
@@ -788,35 +1001,29 @@
           aria-label="Fermer le menu Code"
           onclick={() => (codeOpen = false)}
         >
-          ×
+          <Icon name="close" />
         </button>
       </div>
-      {#each snippets as snippet, i (snippet)}<button onclick={() => addText(snippet)}>
-          {['Titre de section', 'Équation numérotée', 'Liste à puces'][i]}
-        </button>{/each}
-      {#each [['Fraction', '\\frac{a}{b}'], ['Racine', '\\sqrt{x}'], ['Somme', '\\sum_{i=1}^{n} i'], ['Intégrale', '\\int_a^b f(x)\\,dx']] as option (option[0])}<button
-          onclick={() => addText('\\(' + (option[1] ?? '') + '\\)')}
-        >
-          {option[0]}
-        </button>{/each}
+      <InsertMenu insert={insertTemplate} />
+      <strong class="section-label">Ateliers</strong>
       <button
         onclick={() => {
           mode = 'math';
           codeOpen = false;
         }}
       >
-        Palette mathématique…
-      </button><button onclick={() => begin('table')}>Créer un tableau…</button><button
-        onclick={() => begin('draw')}
-      >
-        Dessiner en TikZ…
+        <Icon name="math" /> Palette mathématique…
+      </button><button onclick={() => begin('table')}>
+        <Icon name="table" /> Créer un tableau…
+      </button><button onclick={() => begin('draw')}>
+        <Icon name="draw" /> Dessiner en TikZ…
       </button><button
         onclick={() => {
           codeOpen = false;
           mode = 'image';
         }}
       >
-        Ajouter une image…
+        <Icon name="image" /> Ajouter une image…
       </button>
     </div>{/if}
   <div bind:this={host} class="source" inert={busy || !!room}></div>
@@ -862,6 +1069,7 @@
 {#if mode}<dialog
     use:modal
     class="atelier"
+    class:compact={mode === 'move'}
     oncancel={(e) => {
       e.preventDefault();
       closeModal();
@@ -875,28 +1083,103 @@
             draw: 'Atelier TikZ',
             math: 'Palette mathématique',
             image: 'Ajouter une image',
-            upload: 'Importer une ressource',
+            upload: 'Importer dans le projet',
+            move: 'Déplacer ou renommer',
+            delete: 'Confirmer la suppression',
             media: mediaName,
           }[mode]}
         </h2>
       </div>
-      <button aria-label="Fermer l’atelier" onclick={closeModal}>×</button>
+      <button aria-label="Fermer l’atelier" onclick={closeModal}><Icon name="close" /></button>
     </header>
     <div class="atelier-body">
-      {#if mode === 'upload'}<form
+      {#if mode === 'move'}
+        <form
+          class="move-form"
           onsubmit={(e) => {
             e.preventDefault();
-            void act(async () => {
-              if (uploadFile) await image(uploadFile);
-              closeModal();
-            });
+            void act(moveEntry);
           }}
         >
-          <label>Chemin dans le projet<input required bind:value={targetName} /></label><button
-            class="solid"
+          <small>Emplacement actuel · {moving.name}</small>
+          <label>
+            Dossier de destination<select bind:value={moving.parent} disabled={busy}>
+              <option value="">Racine du projet</option>
+              {#each folders.filter((f) => !moving.folder || !f.startsWith(moving.name + '/')) as folder (folder)}
+                <option value={folder}>{folder.slice(0, -1)}</option>
+              {/each}
+            </select>
+          </label>
+          <label>Nom<input required bind:value={moving.leaf} disabled={busy} /></label>
+          <bdi>/{moving.parent}{moving.leaf}</bdi>
+          <small>
+            Pensez à actualiser les chemins dans les commandes LaTeX qui utilisent cet élément.
+          </small>
+          <div class="actions">
+            <button type="button" disabled={busy} onclick={closeModal}>Annuler</button>
+            <button
+              class="solid"
+              disabled={busy || !moving.leaf.trim() || moving.name === moving.parent + moving.leaf}
+            >
+              Appliquer
+            </button>
+          </div>
+        </form>
+      {:else if mode === 'delete'}
+        <p>Supprimer définitivement <strong>{deletion.name}</strong> du projet ?</p>
+        {#if deletion.folder}<small>Seuls les dossiers vides peuvent être supprimés.</small>{/if}
+        <div class="actions">
+          <button disabled={busy} onclick={closeModal}>Annuler</button><button
+            class="danger"
             disabled={busy}
+            onclick={() => act(removeEntry)}
           >
-            Importer le fichier
+            <Icon name="trash" />Supprimer
+          </button>
+        </div>
+      {:else if mode === 'upload'}
+        <form
+          onsubmit={(e) => {
+            e.preventDefault();
+            void act(importFiles);
+          }}
+        >
+          <small>
+            Par défaut, les fichiers sont placés à la racine. Pour les ranger, indiquez un chemin
+            comme chapitres/intro.tex.
+          </small>
+          {#each uploads as entry, i (entry.file)}
+            <div class="upload-row">
+              <label>
+                {entry.file.name}<input
+                  disabled={busy}
+                  aria-label={uploads.length === 1
+                    ? 'Chemin dans le projet'
+                    : 'Chemin de ' + entry.file.name}
+                  required
+                  bind:value={entry.destination}
+                />
+              </label>
+              <button
+                type="button"
+                aria-label={'Retirer ' + entry.file.name}
+                disabled={busy}
+                onclick={() => {
+                  uploads.splice(i, 1);
+                  if (!uploads.length) closeModal();
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+            {#if entry.error}<small role="alert">{entry.error}</small>{/if}
+          {/each}
+          <button class="solid" disabled={busy}>
+            <Icon name="upload" />{busy
+              ? 'Import en cours…'
+              : uploads.length === 1
+                ? 'Importer le fichier'
+                : 'Importer les ' + uploads.length + ' fichiers'}
           </button>
         </form>
       {:else if mode === 'image'}<button onclick={() => pickUpload(true)}>
@@ -928,133 +1211,108 @@
           />
         {:else if mode === 'table' || mode === 'draw'}
           <label>{i18n.t('editor.label8')} <input bind:value={asset} /></label>
-          {#if mode === 'table'}
-            <div class="actions">
-              <button
-                onclick={() =>
-                  (data +=
-                    '\n' +
-                    Array(grid[0]?.length ?? 1)
-                      .fill('')
-                      .join(';'))}
-              >
-                ＋ Ligne
-              </button><button
-                onclick={() => (data = grid.map((r) => [...r, ''].join(';')).join('\n'))}
-              >
-                ＋ Colonne
-              </button>
-            </div>
-            <table>
-              <tbody>
-                {#each grid as row, r (r)}<tr>
-                    {#each row as cell, c (c)}<td>
-                        <input
-                          aria-label={String(r + 1) + ',' + String(c + 1)}
-                          value={cell}
-                          oninput={(e) => setCell(r, c, e.currentTarget.value)}
-                        />
-                      </td>{/each}
-                  </tr>{/each}
-              </tbody>
-            </table>
-          {:else}
-            <label>{i18n.t('editor.label10')} <input bind:value={label} /></label><select
-              bind:value={shape}
-              aria-label={i18n.t('editor.label11')}
-            >
-              <option value="rect">{i18n.t('editor.label12')}</option><option value="circle">
-                {i18n.t('editor.label13')}
-              </option>
-            </select>
-            <label><input type="checkbox" bind:checked={arrows} />{i18n.t('editor.label14')}</label>
-            <div class="actions">
-              <button aria-pressed={!editingShapes} onclick={() => (editingShapes = false)}>
-                Placer
-              </button><button
-                disabled={!items.length}
-                aria-pressed={editingShapes}
-                onclick={() => {
-                  editingShapes = true;
-                  selected = 0;
-                }}
-              >
-                Déplacer une forme
-              </button>
-            </div>
-            {#if editingShapes}<div class="actions">
-                {#each items as it, i (i)}<button
-                    aria-pressed={selected === i}
-                    onclick={() => (selected = i)}
-                  >
-                    {it.text} ({i + 1})
-                  </button>{/each}
-              </div>{/if}
-            <button
-              class="canvas"
-              aria-label="Placer une forme (Entrée pour placer au centre)"
-              onclick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                if (editingShapes) {
-                  if (selected >= 0)
-                    moveShape(
-                      selected,
-                      e.detail ? Math.round(((e.clientX - r.left) * 400) / r.width) : 200,
-                      e.detail ? Math.round(((e.clientY - r.top) * 180) / r.height) : 90,
-                    );
-                  return;
-                }
-                items = [
-                  ...items,
-                  {
-                    type: shape,
-                    text: label,
-                    x: e.detail ? Math.round(((e.clientX - r.left) * 400) / r.width) : 200,
-                    y: e.detail ? Math.round(((e.clientY - r.top) * 180) / r.height) : 90,
-                  },
-                ];
-              }}
-            >
-              <svg viewBox="0 0 400 180" preserveAspectRatio="none" aria-hidden="true">
-                {#each items as it, i (i)}{#if arrows && i > 0}<line
-                      x1={items[i - 1]?.x}
-                      y1={items[i - 1]?.y}
-                      x2={it.x}
-                      y2={it.y}
-                      stroke="gray"
-                    />{/if}
-                  {#if it.type === 'circle'}<circle cx={it.x} cy={it.y} r="18" />{:else}<rect
-                      x={it.x - 25}
-                      y={it.y - 15}
-                      width="50"
-                      height="30"
-                    />{/if}<text x={it.x} y={it.y + 4} text-anchor="middle" fill="white">
-                    {it.text}
-                  </text>{/each}
-              </svg>
+          {#if mode === 'table'}<TableEditor bind:rows bind:format />{:else}<TikzEditor
+              bind:items
+              bind:arrows
+              bind:stroke
+            />{/if}
+          {#if source}<details>
+              <summary>Code LaTeX</summary>
+              <pre>{source}</pre>
+              <button onclick={() => act(copyCode)}>{copied || 'Copier le code'}</button>
+            </details>{/if}
+          <div class="actions">
+            <button class="solid" onclick={() => act(insert)}>
+              {edited ? i18n.t('editor.update') : i18n.t('editor.label16')}
+            </button><button onclick={() => (mode = '')}>
+              {i18n.t('editor.label17')}
             </button>
-            <button onclick={() => (items = items.slice(0, -1))}>
-              {i18n.t('editor.label15')}
-            </button><small>Le studio ajoute le paquet TikZ au préambule du document maître.</small>
-          {/if}<button class="solid" onclick={() => act(insert)}>
-            {edited ? i18n.t('editor.update') : i18n.t('editor.label16')}
-          </button><button onclick={() => (mode = '')}>
-            {i18n.t('editor.label17')}
-          </button>{/if}
+          </div>{/if}
       {/if}
       {#if notice}<div role="alert" class="editor-alert">{notice}</div>{/if}
     </div>
   </dialog>{/if}
 
 <style>
-  .canvas {
-    width: 100%;
-    height: min(46vh, 480px);
-    background: white;
-    padding: 0;
+  dialog.compact {
+    width: min(470px, 94vw);
   }
-  .canvas svg {
-    width: 100%;
-    height: 100%;
+  .move-form {
+    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .move-form select {
+    max-width: 100%;
+    padding: 9px;
+  }
+  .move-form bdi {
+    color: var(--accent);
+    background: var(--soft);
+    padding: 10px;
+    border-radius: 8px;
+  }
+  .move-form .actions {
+    justify-content: flex-end;
+  }
+
+  .section-label {
+    font-size: 12px;
+    color: var(--muted);
+    padding: 12px 8px 4px;
+    border-top: 1px solid var(--line);
+  }
+
+  .upload-row,
+  .create-kind {
+    display: flex;
+    align-items: end;
+    gap: 6px;
+  }
+  .upload-row label,
+  .create-kind button {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .new-source {
+    display: grid;
+    gap: 8px;
+  }
+  .filter-toggle[aria-expanded='true'] {
+    background: var(--selected);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .explorer .pane-label {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .explorer .pane-label button {
+    padding: 5px;
+    min-width: 30px;
+    height: 32px;
+  }
+  .new-source input {
+    min-width: 0;
+  }
+
+  .create-kind button[aria-pressed='true'] {
+    background: var(--selected);
+    color: var(--accent);
+  }
+  button.danger,
+  button.danger:hover {
+    background: #b42335;
+    color: white;
+  }
+
+  :global(.atelier-body) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  pre {
+    overflow: auto;
+    max-height: 180px;
+    background: var(--soft);
+    padding: 12px;
   }
 </style>

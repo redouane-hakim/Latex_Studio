@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { onMount } from 'svelte';
   import {
     cancelCompilation,
@@ -445,20 +446,27 @@
           fileMenu = !fileMenu;
         }}
       >
-        Fichier ▾
+        Fichier <Icon name="down" />
       </button>
       {#if fileMenu}<div class="menu-sheet">
-          {#if localStudio}<button onclick={() => void showProjects()}>Vos projets</button><button
-              onclick={() => menus('new')}
-            >
-              Nouveau projet
-            </button><button
+          {#if localStudio}<button onclick={() => void showProjects()}>
+              <Icon name="grid" /> Vos projets
+            </button>{/if}
+          <button
+            onclick={() => {
+              fileMenu = false;
+              if (localStudio) menus('new');
+              else void create();
+            }}
+          >
+            <Icon name="folderPlus" /> Nouveau projet
+          </button>{#if localStudio}<button
               onclick={() => {
                 fileMenu = false;
                 void change(() => invoke('choose_folder'));
               }}
             >
-              Ouvrir un dossier
+              <Icon name="folder" /> Ouvrir un dossier
             </button>{/if}
           <button
             onclick={() => {
@@ -469,21 +477,21 @@
               }
             }}
           >
-            {localStudio ? 'Importer un fichier .tex' : i18n.t('studio.open')}
+            <Icon name="file" />{localStudio ? 'Importer un fichier .tex' : i18n.t('studio.open')}
           </button>{#if localStudio}<button
               onclick={() => {
                 fileMenu = false;
                 zipInput.click();
               }}
             >
-              Importer un ZIP
+              <Icon name="upload" /> Importer un ZIP
             </button><button
               onclick={() => {
                 fileMenu = false;
                 void archive();
               }}
             >
-              Exporter le projet ZIP
+              <Icon name="download" /> Exporter le projet ZIP
             </button>{/if}
         </div>{/if}
     </div>
@@ -493,7 +501,7 @@
         editor?.menu('code');
       }}
     >
-      Code ▾
+      Code <Icon name="down" />
     </button>
     <button
       class="tool-trigger"
@@ -505,10 +513,12 @@
         toolsVisible = !toolsVisible;
       }}
     >
-      Outils ▾
+      Outils <Icon name="down" />
     </button>
     {#if toolsVisible}<ToolMenu action={toolAction} close={closeMenus} />{/if}
-    <button onclick={() => menus('settings')}>Réglages</button>
+    <button title="Réglages" aria-label="Réglages" onclick={() => menus('settings')}>
+      <Icon name="settings" />
+    </button>
     <button
       class="tree-switch"
       aria-pressed={!collapsed}
@@ -523,13 +533,15 @@
       {i18n.t('studio.packages')}
     </button>
     {#if compiling}<button class="run" onclick={cancel}>
-        ■ {i18n.t('compile.cancel')}
+        <Icon name="stop" />
+        {i18n.t('compile.cancel')}
       </button>{:else}<button
         class="run"
         disabled={!sourceName || opening || restoring}
         onclick={() => compile()}
       >
-        ▶ {i18n.t('compile.compile')}
+        <Icon name="play" />
+        {i18n.t('compile.compile')}
       </button>{/if}
   </header>
 {:else}<Projects
@@ -568,8 +580,15 @@
 {#if panel && panel !== 'log'}
   <section
     class="drawer"
+    class:preferences={panel === 'settings'}
     class:home-drawer={home}
-    aria-label={i18n.t(panel === 'packages' ? 'studio.packages' : 'studio.project')}
+    aria-label={i18n.t(
+      panel === 'settings'
+        ? 'studio.settings'
+        : panel === 'packages'
+          ? 'studio.packages'
+          : 'studio.project',
+    )}
   >
     <button
       class="close"
@@ -577,7 +596,7 @@
       aria-label={i18n.t('studio.close')}
       onclick={() => (panel = '')}
     >
-      ×
+      <Icon name="close" />
     </button>
     {#if panel === 'new'}
       <h2>{i18n.t('studio.new')}</h2>
@@ -640,14 +659,8 @@
         <pre>{progress.split('\n').filter(Boolean).slice(-3).join('\n')}</pre>{/if}
     {:else if panel === 'settings'}
       <h2>{i18n.t('studio.settings')}</h2>
-      <div class="actions">
-        <label>
-          <input
-            type="checkbox"
-            bind:checked={automatic}
-            onchange={() => queueMicrotask(persist)}
-          />{i18n.t('editor.auto')}
-        </label>
+      <div class="settings-group">
+        <h3>Interface</h3>
         <label>
           Apparence<select bind:value={theme} onchange={() => queueMicrotask(persist)}>
             <option value="dark">Sombre</option><option value="light">Claire</option><option
@@ -656,8 +669,7 @@
               Système
             </option>
           </select>
-        </label>
-        <label>
+        </label><label>
           Langue<select
             value={i18n.language}
             onchange={(e) => {
@@ -668,26 +680,7 @@
                 {i18n.t('language.' + lang)}
               </option>{/each}
           </select>
-        </label>
-        {#if localStudio}<label>
-            Moteur LaTeX<select bind:value={engineChoice} onchange={() => queueMicrotask(persist)}>
-              <option value="tectonic">Tectonic (inclus)</option><option value="pdflatex">
-                pdfLaTeX (installé sur le poste)
-              </option><option value="xelatex">XeLaTeX (installé sur le poste)</option><option
-                value="lualatex"
-              >
-                LuaLaTeX (installé sur le poste)
-              </option>
-            </select>
-          </label>
-          <label>
-            Paquets Tectonic<select bind:value={policy} onchange={() => queueMicrotask(persist)}>
-              <option value="auto">Télécharger si nécessaire</option><option value="offline">
-                Cache hors ligne
-              </option>
-            </select>
-          </label>
-          <label>
+        </label>{#if localStudio}<label>
             Disposition<select
               bind:value={layout}
               onchange={() =>
@@ -701,25 +694,49 @@
               </option><option value="pdf">PDF seul</option>
             </select>
           </label>{/if}
-        {#if localStudio && masters.length}<label>
-            {i18n.t('studio.master')}
-            <select
-              value={sourceName}
-              disabled={compiling || opening}
-              onchange={(e) => {
-                const name = e.currentTarget.value;
-                void change(() => invoke('set_master', { name }));
-              }}
-            >
-              {#each masters as n (n)}<option value={n}>{n}</option>{/each}
-            </select>
-          </label>{/if}
+      </div>
+      <div class="settings-group">
+        <h3>Compilation</h3>
         <label>
+          <input
+            type="checkbox"
+            bind:checked={automatic}
+            onchange={() => queueMicrotask(persist)}
+          />{i18n.t('editor.auto')}
+        </label><label>
           {i18n.t('studio.ctrl')}
           <select bind:value={shortcut}>
             <option value="Enter">Ctrl + Enter</option><option value="F9">Ctrl + F9</option>
           </select>
-        </label>
+        </label>{#if localStudio}<label>
+            Moteur LaTeX<select bind:value={engineChoice} onchange={() => queueMicrotask(persist)}>
+              <option value="tectonic">Tectonic (inclus)</option><option value="pdflatex">
+                pdfLaTeX (installé sur le poste)
+              </option><option value="xelatex">XeLaTeX (installé sur le poste)</option><option
+                value="lualatex"
+              >
+                LuaLaTeX (installé sur le poste)
+              </option>
+            </select>
+          </label><label>
+            Paquets Tectonic<select bind:value={policy} onchange={() => queueMicrotask(persist)}>
+              <option value="auto">Télécharger si nécessaire</option><option value="offline">
+                Cache hors ligne
+              </option>
+            </select>
+          </label>{#if masters.length}<label>
+              {i18n.t('studio.master')}
+              <select
+                value={sourceName}
+                disabled={compiling || opening}
+                onchange={(e) => {
+                  const name = e.currentTarget.value;
+                  void change(() => invoke('set_master', { name }));
+                }}
+              >
+                {#each masters as n (n)}<option value={n}>{n}</option>{/each}
+              </select>
+            </label>{/if}{/if}
       </div>
       {#if project?.directory}<p>{i18n.t('studio.folder')} · <bdi>{project.directory}</bdi></p>{/if}
     {/if}
@@ -814,7 +831,8 @@
               );
           }}
         >
-          {i18n.t('studio.pdf')} ↓
+          {i18n.t('studio.pdf')}
+          <Icon name="download" />
         </button>
       </div>
       {#if previewTab === 'lint'}{#key lintVersion + ':' + activeFile}<LintPanel
@@ -844,7 +862,8 @@
                       if (d.location) go(d.location);
                     }}
                   >
-                    ↗ {baseName(d.location.file)} · ligne {d.location.line}
+                    <Icon name="open" />
+                    {baseName(d.location.file)} · ligne {d.location.line}
                   </button>{/if}
               </div>{:else}<p>{i18n.t('studio.' + errorKind)}</p>{/each}
             <div class="actions">
@@ -874,6 +893,7 @@
     <span class:error={!!failure || !!errorKind}><i></i>{lastStatus}</span><button
       onclick={() => openLogs('compiler')}
     >
-      {i18n.t('studio.journal')} ↗
+      {i18n.t('studio.journal')}
+      <Icon name="open" />
     </button>
   </footer>{/if}

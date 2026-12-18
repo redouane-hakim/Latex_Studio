@@ -143,6 +143,15 @@ impl CompileService {
     }
 
     /// Répertoire autorisé par la sélection native du document principal.
+    pub async fn selected_file(&self) -> Result<PathBuf, String> {
+        self.state
+            .lock()
+            .await
+            .source
+            .clone()
+            .ok_or_else(|| "Choisissez le document principal".into())
+    }
+
     pub async fn project_root(&self) -> Result<PathBuf, String> {
         self.state
             .lock()
