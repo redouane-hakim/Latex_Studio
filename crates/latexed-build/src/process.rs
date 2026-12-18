@@ -80,6 +80,8 @@ pub(crate) async fn run(
         // Filet de sécurité : si cette fonction est abandonnée, le processus est tué.
         .kill_on_drop(true);
 
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW, output stays on the pipes.
     let mut child = command.spawn()?;
     let cap = spec.max_output_bytes;
     let stdout_task = child

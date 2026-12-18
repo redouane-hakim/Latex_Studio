@@ -1,5 +1,11 @@
 {
   "bundle": {
-    "resources": { "../.tools/tectonic.exe": "engines/tectonic.exe" }
+    "resources": {
+      "../.tools/tectonic.exe": "engines/tectonic.exe",
+      "../runtime/tectonic-LICENSE": "engines/tectonic-LICENSE",
+      "../runtime/cache-tex/": "engines/cache-tex/",
+      "../runtime/fonts/latin-modern/": "engines/fonts/",
+      "../runtime/NOTICES-INTERFACE.txt": "NOTICES-INTERFACE.txt"
+    }
   }
 }

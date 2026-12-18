@@ -9,6 +9,9 @@
 mod commands;
 mod editor;
 mod lsp;
+mod projects;
+#[cfg(any(windows, test))]
+mod resources;
 mod service;
 mod session;
 
@@ -37,9 +40,12 @@ fn main() {
             let config = TectonicConfig::discover();
             #[cfg(target_os = "windows")]
             let config = {
-                let bundled = app.path().resource_dir()?.join("engines/tectonic.exe");
+                let engines = app.path().resource_dir()?.join("engines");
+                let bundled = engines.join("tectonic.exe");
                 if std::env::var_os(latexed_build::EXECUTABLE_ENV).is_none() && bundled.is_file() {
-                    TectonicConfig::new(bundled)
+                    let mut bundled_config = TectonicConfig::new(bundled);
+                    bundled_config.font_config = Some(resources::prepare(&engines, &cache)?);
+                    bundled_config
                 } else {
                     config
                 }
@@ -69,7 +75,10 @@ fn main() {
             commands::suggest_word,
             commands::engine_status,
             commands::choose_source_file,
-            commands::new_project,
+            projects::new_project,
+            projects::recent_projects,
+            projects::open_recent,
+            projects::set_master,
             commands::compile_project,
             commands::cancel_compilation,
             commands::read_pdf,

@@ -1,7 +1,7 @@
 {
   "name": "latexed",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.1",
   "description": "LaTeXed — éditeur LaTeX local (Rust + Tauri + Svelte).",
   "workspaces": [
     "frontend"

@@ -2,6 +2,7 @@
   import Icon from './Icon.svelte';
   type Entry = { id?: string; project?: string; name: string; directory?: string; opened?: number };
   let {
+    portable,
     projects,
     open,
     create,
@@ -9,6 +10,7 @@
     pick,
     folder,
   }: {
+    portable: boolean;
     projects: Entry[];
     open: (p: Entry) => void;
     create: () => void;
@@ -46,13 +48,16 @@
         <button
           class="single-upload"
           onclick={pick}
-          title="Copier uniquement ce fichier dans un nouveau projet"
+          title={portable
+            ? 'Copier uniquement ce fichier dans un nouveau projet'
+            : 'Ouvrir un document existant'}
         >
-          <Icon name="file" /> Importer un .tex
+          <Icon name="file" />
+          {portable ? 'Importer un .tex' : 'Ouvrir un .tex'}
         </button>
-        <button aria-expanded={imports} onclick={() => (imports = !imports)}>
-          <Icon name="folder" /> Dossier / ZIP <Icon name="down" />
-        </button><button class="solid" onclick={create}>
+        {#if portable}<button aria-expanded={imports} onclick={() => (imports = !imports)}>
+            <Icon name="folder" /> Dossier / ZIP <Icon name="down" />
+          </button>{/if}<button class="solid" onclick={create}>
           <Icon name="folderPlus" /> Nouveau projet
         </button>
       </div>

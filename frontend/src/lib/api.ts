@@ -77,7 +77,7 @@ export function isDesktop(): boolean {
  * simple navigateur, où le moteur n'existe pas.
  */
 export async function getAppInfo(): Promise<AppInfo | null> {
-  if (localStudio) return { name: 'LaTeXed Studio', version: '0.2', languages: [] };
+  if (localStudio) return { name: 'LaTeXed Studio', version: '1.0.1', languages: [] };
   if (!isTauri()) {
     return null;
   }

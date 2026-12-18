@@ -61,54 +61,6 @@ pub async fn engine_status(
     Ok(service.engine_status().await)
 }
 
-/// Crée un fichier maître dans le dossier choisi.
-#[tauri::command]
-pub async fn new_project(
-    app: tauri::AppHandle,
-    service: State<'_, Arc<CompileService>>,
-) -> Result<Option<SourceFile>, CommandError> {
-    let dialog = app.clone();
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        dialog
-            .dialog()
-            .file()
-            .set_file_name("main.tex")
-            .add_filter("LaTeX", &["tex"])
-            .blocking_save_file()
-    })
-    .await
-    .map_err(|e| CommandError::internal(e.to_string()))?;
-    let Some(file) = picked else { return Ok(None) };
-    let path = file
-        .into_path()
-        .map_err(|e| CommandError::internal(e.to_string()))?;
-    if !path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("tex"))
-    {
-        return Err(CommandError::internal("Choisissez un fichier .tex"));
-    }
-    let destination = path.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        use std::io::Write;
-        let dir = destination.parent().ok_or("Dossier invalide")?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        tmp.write_all(include_bytes!("../../studio/note.tex"))
-            .map_err(|e| e.to_string())?;
-        tmp.persist_noclobber(destination)
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| CommandError::internal(e.to_string()))?
-    .map_err(CommandError::internal)?;
-    let selected = service.select_source(path.clone()).await?;
-    crate::session::remember(&app, path)
-        .await
-        .map_err(CommandError::internal)?;
-    Ok(Some(selected))
-}
-
 /// Ouvre le sélecteur de fichier natif et retient le `.tex` choisi.
 /// Renvoie `None` si l'utilisateur annule.
 #[tauri::command]
@@ -133,11 +85,18 @@ pub async fn choose_source_file(
     let path = file
         .into_path()
         .map_err(|error| CommandError::internal(error.to_string()))?;
-    let selected = service.select_source(path.clone()).await?;
-    crate::session::remember(&app, path)
+    let root = path
+        .parent()
+        .ok_or_else(|| CommandError::internal("Dossier absent"))?;
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    crate::projects::activate(&app, &service, root.to_owned(), name)
         .await
-        .map_err(CommandError::internal)?;
-    Ok(Some(selected))
+        .map(Some)
+        .map_err(CommandError::internal)
 }
 
 /// Compile le fichier choisi. `job` est un identifiant choisi par l'interface,

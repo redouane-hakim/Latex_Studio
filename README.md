@@ -4,6 +4,12 @@
 
 ![Espace de rédaction sur un document de démonstration](docs/apercu-studio.png)
 
+## Installer l’application Desktop (Windows x64)
+
+Dans la release correspondant à votre version, téléchargez le ZIP Windows (pas l’archive du code source), extrayez-le, puis ouvrez `LaTeXed_<version>_x64-setup.exe`. Au démarrage, **Vos projets** affiche les projets récents. **Nouveau projet** crée le dossier et son `main.tex` ; **Réglages → Fichier maître** permet de choisir une autre source du projet.
+
+Le kit portable ci-dessous est distinct de l’installateur Desktop.
+
 ## Lancer le studio
 
 1. Sous Windows 10 ou 11 x64, extrayez **tout** le ZIP dans un nouveau dossier. Vous pouvez conserver le dossier de l’édition précédente.

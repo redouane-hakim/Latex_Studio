@@ -5,6 +5,7 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
   );
   await page.addInitScript((sample) => {
     const files: Record<string, string> = { 'main.tex': '\\section{Introduction}' };
+    let master = 'main.tex';
     const ipc = async (cmd: string, args: Record<string, unknown> = {}) => {
       const name = String(args.name);
       switch (cmd) {
@@ -14,6 +15,14 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
           return { name: 'LaTeXed', version: 'test', languages: [] };
         case 'engine_status':
           return { available: true, version: 'test' };
+        case 'recent_projects':
+          return [];
+        case 'new_project':
+          files['rapport.tex'] = 'Autre document';
+          return { name: master };
+        case 'set_master':
+          master = name;
+          return { name };
         case 'restore':
           return null;
         case 'choose_source_file':
@@ -53,8 +62,17 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
     });
   }, pdf);
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Vos projets' })).toBeVisible();
+  await page.getByRole('button', { name: 'Nouveau projet' }).click();
+  await page.getByLabel('Nom du projet').fill('Essai');
+  await page.getByRole('button', { name: 'Créer le projet' }).click();
+  await expect(page.locator('.cm-content')).toContainText('Introduction');
+  await page.getByRole('button', { name: 'Réglages' }).click();
+  await page.getByLabel('Fichier maître').selectOption('rapport.tex');
+  await expect(page.locator('.cm-content')).toContainText('Autre document');
   await page.getByRole('button', { name: /^Fichier/ }).click();
-  await page.getByRole('button', { name: /Ouvrir/ }).click();
+  await page.getByRole('button', { name: 'Vos projets' }).click();
+  await page.getByRole('button', { name: 'Ouvrir un .tex' }).click();
   await expect(page.locator('.cm-content')).toContainText('Introduction');
   await page.getByRole('button', { name: /Outils de rédaction/ }).click();
   await page.getByRole('button', { name: 'Atelier Tableau', exact: true }).click();

@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "latexed-app"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "latexed-build",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "latexed-assets"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "latexed-core",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "latexed-build"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "latexed-core",
@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "latexed-cli"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1910,7 +1910,7 @@ dependencies = [
 
 [[package]]
 name = "latexed-core"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1920,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "latexed-draw"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1929,15 +1929,15 @@ dependencies = [
 
 [[package]]
 name = "latexed-fs"
-version = "0.1.0"
+version = "1.0.1"
 
 [[package]]
 name = "latexed-i18n"
-version = "0.1.0"
+version = "1.0.1"
 
 [[package]]
 name = "latexed-index"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "latexed-core",
@@ -1947,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "latexed-plugins"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -1958,15 +1958,15 @@ dependencies = [
 
 [[package]]
 name = "latexed-project"
-version = "0.1.0"
+version = "1.0.1"
 
 [[package]]
 name = "latexed-syntax"
-version = "0.1.0"
+version = "1.0.1"
 
 [[package]]
 name = "latexed-vault"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -4771,7 +4771,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "serde",
