@@ -82,3 +82,11 @@ Utilisez Node.js 24. Les sources du studio local sont dans **studio/** et l’in
 - [Historique des phases](docs/PHASES.md)
 - [Développement du bureau Tauri et de la CLI](docs/GUIDE-TAURI-ET-CLI.md)
 - [Plan de réalisation initial](docs/specs/plan-realisation-v1.0.0.md)
+
+## Tester et publier via GitHub Actions
+
+Le workflow **Windows desktop: Manual Test or Release** se lance uniquement à la demande. Les pushes, fusions et créations de tags ne le déclenchent pas.
+
+1. Fusionnez la branche de travail dans `master`. Dans **Actions → Windows desktop: Manual Test or Release → Run workflow**, sélectionnez `master` et laissez `release_tag` vide. Le workflow construit l’installateur et le teste sur un autre runner Windows, sans publier de release.
+2. Une fois les deux jobs verts, ouvrez une pull request de `master` vers `main` et fusionnez-la.
+3. Relancez le workflow sur `main` avec un `release_tag` tel que `v1.0.2`. Le tag doit correspondre à la version du projet. Après les tests, le workflow publie l’installateur et `SHA256SUMS.txt`, sans déplacer de tag existant.

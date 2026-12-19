@@ -1,11 +1,11 @@
-name: 'Windows desktop: Build and Test Installer'
+name: 'Windows desktop: Manual Test or Release'
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'main: release tag (e.g. v1.0.2); master: leave blank'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -27,6 +27,8 @@ jobs:
       - name: Verify versions and prepare the pinned desktop engine
         id: version
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable).version
           foreach ($file in 'package.json','frontend/package.json','package-lock.json') {
@@ -34,8 +36,19 @@ jobs:
               throw "Version mismatch in $file"
             }
           }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            throw "Expected tag v$version"
+          switch ($env:GITHUB_REF) {
+            'refs/heads/master' {
+              if ($env:RELEASE_TAG) { throw 'Leave release_tag blank on master (test only).' }
+            }
+            'refs/heads/main' {
+              if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+                throw 'Enter a release tag such as v1.0.2 when running on main.'
+              }
+              if ($env:RELEASE_TAG -cne "v$version") {
+                throw "The release tag must match the project version: v$version."
+              }
+            }
+            default { throw 'Run this workflow on master or main, not on a tag or a feature branch.' }
           }
           $packages = (cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json -AsHashtable).packages
           if ($LASTEXITCODE -ne 0 -or !$packages) { throw 'Cargo metadata failed' }
@@ -112,19 +125,15 @@ jobs:
         run: ./scripts/test-windows-desktop.ps1 -BundlePath installer
 
   publish_release:
-    name: Publish LaTeXed Studio 1.0.1
+    name: Publish tested Windows installer
     needs: [build, test_installer]
-    # One approved release. Re-running this push is safe; later pushes do not publish.
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      github.event.before == '9021ea25a0c294a80c729663675be24fffd5c9a8' &&
-      needs.build.outputs.version == '1.0.1'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
-      group: latexed-release-v1.0.1
+      group: latexed-release-${{ inputs.release_tag }}
       cancel-in-progress: false
     steps:
       - name: Download the tested Windows installer
@@ -132,32 +141,35 @@ jobs:
         with:
           name: latexed-windows-${{ needs.build.outputs.version }}-x64
           path: installer
-      - name: Publish the verified installer and checksum as a GitHub release
+      - name: Verify assets and publish the requested tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          STUDIO_VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          tag=v1.0.1
-          installer=LaTeXed_1.0.1_x64-setup.exe
+          tag="$RELEASE_TAG"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$tag" == "v$STUDIO_VERSION" ]]
+          installer="LaTeXed_${STUDIO_VERSION}_x64-setup.exe"
           cd installer
           hash=$(sha256sum -- "$installer")
           manifest=$(tr -d '\r' < SHA256SUMS.txt)
-          if [[ "$manifest" != "$hash" ]]; then
-            echo 'The downloaded installer does not match its SHA-256 manifest.' >&2
-            exit 1
-          fi
+          [[ "$manifest" == "$hash" ]] || { echo 'Installer checksum mismatch.' >&2; exit 1; }
 
-          # Create the tag without moving an existing ref.
-          api="repos/$GITHUB_REPOSITORY/git"
-          tag_sha=$(gh api "$api/matching-refs/tags/$tag" --jq '.[] | select(.ref == "refs/tags/v1.0.1") | .object.sha')
-          if [[ -z "$tag_sha" ]]; then
-            gh api -X POST "$api/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq '.ref'
-          elif [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
-            echo 'v1.0.1 already points to a different commit; leaving it unchanged.' >&2
-            exit 1
+          # Reuse an existing tag only if it resolves to this tested commit.
+          api="repos/$GITHUB_REPOSITORY"
+          tag_ref="refs/tags/$tag"
+          existing=$(gh api "$api/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"$tag_ref\") | .ref")
+          if [[ -z "$existing" ]]; then
+            gh api -X POST "$api/git/refs" -f "ref=$tag_ref" -f "sha=$GITHUB_SHA" --jq '.ref'
+          else
+            tag_sha=$(gh api "$api/commits/$tag" --jq .sha)
+            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "$tag already points to another commit; no tag or release was changed." >&2
+              exit 1
+            fi
           fi
-
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url > existing-release.json 2>/dev/null; then
             if jq -e --arg exe "$installer" '(.isDraft | not) and ([.assets[].name] | index($exe) != null and index("SHA256SUMS.txt") != null)' existing-release.json >/dev/null; then
               jq -r .url existing-release.json
@@ -167,17 +179,6 @@ jobs:
             exit 1
           fi
 
-          cat > release-notes.md <<'NOTES'
-          ### Windows desktop
-          - Opens on the project dashboard and shows recent projects.
-          - New projects include a `main.tex` file automatically.
-          - The main LaTeX file to compile can be changed, and the selection is saved.
-          - The Windows installer includes Tectonic resources for offline compilation.
-
-          Download `LaTeXed_1.0.1_x64-setup.exe` for Windows x64. Its SHA-256 is in `SHA256SUMS.txt`.
-          The installer and offline compilation passed on a separate Windows runner.
-          NOTES
-
           gh release create "$tag" "$installer" SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "LaTeXed Studio 1.0.1" --notes-file release-notes.md
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "LaTeXed Studio $STUDIO_VERSION"
