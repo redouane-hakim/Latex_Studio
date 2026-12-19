@@ -110,3 +110,74 @@ jobs:
         env:
           STUDIO_VERSION: ${{ needs.build.outputs.version }}
         run: ./scripts/test-windows-desktop.ps1 -BundlePath installer
+
+  publish_release:
+    name: Publish LaTeXed Studio 1.0.1
+    needs: [build, test_installer]
+    # One approved release. Re-running this push is safe; later pushes do not publish.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.event.before == '9021ea25a0c294a80c729663675be24fffd5c9a8' &&
+      needs.build.outputs.version == '1.0.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: latexed-release-v1.0.1
+      cancel-in-progress: false
+    steps:
+      - name: Download the tested Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: latexed-windows-${{ needs.build.outputs.version }}-x64
+          path: installer
+      - name: Publish the verified installer and checksum as a GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v1.0.1
+          installer=LaTeXed_1.0.1_x64-setup.exe
+          cd installer
+          hash=$(sha256sum -- "$installer")
+          manifest=$(tr -d '\r' < SHA256SUMS.txt)
+          if [[ "$manifest" != "$hash" ]]; then
+            echo 'The downloaded installer does not match its SHA-256 manifest.' >&2
+            exit 1
+          fi
+
+          # Create the tag without moving an existing ref.
+          api="repos/$GITHUB_REPOSITORY/git"
+          tag_sha=$(gh api "$api/matching-refs/tags/$tag" --jq '.[] | select(.ref == "refs/tags/v1.0.1") | .object.sha')
+          if [[ -z "$tag_sha" ]]; then
+            gh api -X POST "$api/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq '.ref'
+          elif [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo 'v1.0.1 already points to a different commit; leaving it unchanged.' >&2
+            exit 1
+          fi
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url > existing-release.json 2>/dev/null; then
+            if jq -e --arg exe "$installer" '(.isDraft | not) and ([.assets[].name] | index($exe) != null and index("SHA256SUMS.txt") != null)' existing-release.json >/dev/null; then
+              jq -r .url existing-release.json
+              exit 0
+            fi
+            echo 'An existing draft or incomplete release needs review; no assets were overwritten.' >&2
+            exit 1
+          fi
+
+          cat > release-notes.md <<'NOTES'
+          ### Windows desktop
+          - Opens on the project dashboard and shows recent projects.
+          - New projects include a `main.tex` file automatically.
+          - The main LaTeX file to compile can be changed, and the selection is saved.
+          - The Windows installer includes Tectonic resources for offline compilation.
+
+          Download `LaTeXed_1.0.1_x64-setup.exe` for Windows x64. Its SHA-256 is in `SHA256SUMS.txt`.
+          The installer and offline compilation passed on a separate Windows runner.
+          NOTES
+
+          gh release create "$tag" "$installer" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "LaTeXed Studio 1.0.1" --notes-file release-notes.md
