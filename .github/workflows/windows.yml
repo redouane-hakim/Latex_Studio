@@ -1,4 +1,4 @@
-name: Windows desktop
+name: 'Windows desktop: Build and Test Installer'
 on:
   push:
     branches: [main]
@@ -11,7 +11,10 @@ permissions:
   contents: read
 
 jobs:
-  desktop:
+  build:
+    name: Build Windows installer
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -22,6 +25,7 @@ jobs:
           cache: npm
 
       - name: Verify versions and prepare the pinned desktop engine
+        id: version
         shell: pwsh
         run: |
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable).version
@@ -38,7 +42,7 @@ jobs:
           foreach ($pkg in $packages) {
             if ($pkg.version -ne $version) { throw "Version mismatch in $($pkg.name)" }
           }
-          "STUDIO_VERSION=$version" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
           foreach ($line in Get-Content runtime/SHA256SUMS) {
             if ($line -notmatch '^([0-9a-f]{64})  (runtime/.+)$') { throw "Invalid checksum line: $line" }
             $expected = $Matches[1]
@@ -64,13 +68,45 @@ jobs:
       - name: Build native Tauri installer
         shell: bash
         run: bash scripts/build-windows.sh
-      - name: Verify packaged resources and compile offline
+      - name: Generate installer SHA-256 checksum
         shell: pwsh
-        run: ./scripts/test-windows-desktop.ps1
-      - uses: actions/upload-artifact@v4
+        run: |
+          $bundle = 'target/release/bundle/nsis'
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one Windows installer' }
+          $hash = (Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installers[0].Name)" | Set-Content (Join-Path $bundle 'SHA256SUMS.txt') -Encoding ascii
+      - name: Upload installer and checksum
+        uses: actions/upload-artifact@v4
         with:
-          name: latexed-windows-${{ env.STUDIO_VERSION }}-x64
+          name: latexed-windows-${{ steps.version.outputs.version }}-x64
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/SHA256SUMS.txt
           if-no-files-found: error
+
+  test_installer:
+    name: Test installer on a clean Windows runner
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Check out test script and fixtures only
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /scripts/test-windows-desktop.ps1
+            /runtime/SHA256SUMS
+            /studio/note.tex
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Download the installer from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: latexed-windows-${{ needs.build.outputs.version }}-x64
+          path: installer
+      - name: Verify checksum, install and compile offline
+        shell: pwsh
+        env:
+          STUDIO_VERSION: ${{ needs.build.outputs.version }}
+        run: ./scripts/test-windows-desktop.ps1 -BundlePath installer

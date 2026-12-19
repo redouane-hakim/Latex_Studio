@@ -1,10 +1,14 @@
+param(
+    [string]$BundlePath = 'target/release/bundle/nsis'
+)
+
 $ErrorActionPreference = 'Stop'
-$bundle = 'target/release/bundle/nsis'
-$setup = @(Get-ChildItem "$bundle/*-setup.exe")
+$setup = @(Get-ChildItem -LiteralPath $BundlePath -Filter '*-setup.exe' -File)
 if ($setup.Count -ne 1 -or !$setup[0].Name.Contains("_${env:STUDIO_VERSION}_")) {
     throw "Expected exactly one installer for $env:STUDIO_VERSION"
 }
-$version = $setup[0].VersionInfo.ProductVersion
+$checksum = (Get-Content -LiteralPath (Join-Path $BundlePath 'SHA256SUMS.txt') -Raw).TrimEnd()
+if ($checksum -notmatch '^([0-9a-f]{64})  ([^\r\n]+)
 if ($version -notin @($env:STUDIO_VERSION, "$env:STUDIO_VERSION.0")) {
     throw "Installer ProductVersion '$version' does not match $env:STUDIO_VERSION"
 }
@@ -18,7 +22,8 @@ foreach ($item in 'latexed-app.exe','engines/tectonic.exe','engines/fonts/lmroma
     if (!(Test-Path -LiteralPath (Join-Path $root $item))) { throw "Not installed: $item" }
 }
 $engine = Join-Path $root 'engines/tectonic.exe'
-if ((Get-FileHash $engine).Hash -ne (Get-FileHash runtime/tectonic.exe).Hash) { throw 'Wrong engine installed' }
+$engineChecksums = @(Get-Content -LiteralPath 'runtime/SHA256SUMS' | Where-Object {
+    $_ -match '^[0-9a-f]{64}  runtime/tectonic\.exe
 $env:TECTONIC_CACHE_DIR = Join-Path $work 'cache'
 Copy-Item "$root/engines/cache-tex" $env:TECTONIC_CACHE_DIR -Recurse
 $env:FONTCONFIG_FILE = Join-Path $work 'fonts.conf'
@@ -33,5 +38,3 @@ try {
     & $engine -X compile --untrusted --keep-logs --outdir out --synctex --only-cached './rapport final.tex'
     if ($LASTEXITCODE -ne 0 -or !(Test-Path 'out/rapport final.pdf')) { throw 'Offline compilation failed' }
 } finally { Pop-Location }
-$hash = (Get-FileHash $setup[0].FullName).Hash.ToLowerInvariant()
-"$hash  $($setup[0].Name)" | Set-Content "$bundle/SHA256SUMS.txt" -Encoding ascii
