@@ -7,8 +7,12 @@ $setup = @(Get-ChildItem -LiteralPath $BundlePath -Filter '*-setup.exe' -File)
 if ($setup.Count -ne 1 -or !$setup[0].Name.Contains("_${env:STUDIO_VERSION}_")) {
     throw "Expected exactly one installer for $env:STUDIO_VERSION"
 }
-$checksum = (Get-Content -LiteralPath (Join-Path $BundlePath 'SHA256SUMS.txt') -Raw).TrimEnd()
-if ($checksum -notmatch '^([0-9a-f]{64})  ([^\r\n]+)
+$manifest = (Get-Content -LiteralPath (Join-Path $BundlePath 'SHA256SUMS.txt') -Raw).TrimEnd()
+$installerHash = (Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($manifest -cne "$installerHash  $($setup[0].Name)") {
+    throw 'Installer checksum mismatch'
+}
+$version = $setup[0].VersionInfo.ProductVersion
 if ($version -notin @($env:STUDIO_VERSION, "$env:STUDIO_VERSION.0")) {
     throw "Installer ProductVersion '$version' does not match $env:STUDIO_VERSION"
 }
@@ -23,7 +27,12 @@ foreach ($item in 'latexed-app.exe','engines/tectonic.exe','engines/fonts/lmroma
 }
 $engine = Join-Path $root 'engines/tectonic.exe'
 $engineChecksums = @(Get-Content -LiteralPath 'runtime/SHA256SUMS' | Where-Object {
-    $_ -match '^[0-9a-f]{64}  runtime/tectonic\.exe
+    $_ -match '^[0-9a-f]{64}  runtime/tectonic\.exe$'
+})
+if ($engineChecksums.Count -ne 1) { throw 'Expected exactly one pinned Tectonic checksum' }
+if ((Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash -ne $engineChecksums[0].Substring(0, 64)) {
+    throw 'Wrong engine installed'
+}
 $env:TECTONIC_CACHE_DIR = Join-Path $work 'cache'
 Copy-Item "$root/engines/cache-tex" $env:TECTONIC_CACHE_DIR -Recurse
 $env:FONTCONFIG_FILE = Join-Path $work 'fonts.conf'
