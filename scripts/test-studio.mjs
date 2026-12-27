@@ -834,9 +834,11 @@ workshopTest: try {
     mimeType: "application/zip",
     buffer: await readFile(archive),
   });
-  await page.waitForFunction(() =>
-    document.querySelector("h1")?.textContent?.startsWith("copie-"),
-  );
+  // The documentation contains a hidden h1. Scope the check to the actual project heading.
+  await page
+    .locator(".studio-top > h1")
+    .filter({ hasText: /^copie-/ })
+    .waitFor();
   assert.equal((await compile()).success, true);
   console.log("OK · aller-retour ZIP et compilation du projet importé");
   await page.getByRole("button", { name: /Outils de rédaction/ }).click();
