@@ -1783,6 +1783,7 @@
   <dialog
     use:modal
     class="atelier safety-dialog"
+    class:critical={!!(workshopError || sourceError)}
     aria-labelledby="safety-title"
     oncancel={(e) => {
       e.preventDefault();
@@ -1796,11 +1797,10 @@
   >
     <header>
       <h2 id="safety-title">
-        {discardPending
-          ? 'Modifications non enregistrées'
-          : workshopError
-            ? 'Action impossible'
-            : 'Enregistrement ou action impossible'}
+        {#if workshopError || sourceError}<span class="critical-symbol" aria-hidden="true">
+            !
+          </span>{/if}
+        {workshopError || sourceError ? 'Action impossible' : 'Modifications non enregistrées'}
       </h2>
       <button
         aria-label="Fermer le message"
@@ -1825,9 +1825,10 @@
         </p>
       {/if}
       {#if workshopError || sourceError}
-        <div role="alert" class="safety-error">{workshopError || sourceError}</div>
+        <p role="alert" class="safety-error">{workshopError || sourceError}</p>
+        <p class="safety-preserved"><strong>Vos modifications restent disponibles.</strong></p>
         <p>
-          Vos modifications restent disponibles. {workshopErrorCanCopy && workshopError
+          {workshopErrorCanCopy && workshopError
             ? 'Choisissez un autre nom ou enregistrez une copie.'
             : 'Corrigez le problème puis réessayez.'}
         </p>
@@ -1968,13 +1969,74 @@
     margin: 0;
     line-height: 1.5;
   }
+  /* Critical alerts use a solid, high-contrast red surface in both themes.
+     The ordinary unsaved-draft question remains a neutral confirmation. */
+  dialog.safety-dialog.critical {
+    color: #fff4f5;
+    background: #9b1c31;
+    border: 1px solid #f48b96;
+    box-shadow: 0 18px 64px #310007b3;
+  }
+  .safety-dialog.critical header {
+    color: inherit;
+    background: transparent;
+    border-bottom: 1px solid #ffffff48;
+  }
+  .safety-dialog.critical h2 {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    color: #fff;
+  }
+  .critical-symbol {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 28px;
+    height: 28px;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    font-size: 19px;
+    font-weight: 800;
+  }
   .safety-error {
-    border: 1px solid var(--error);
-    border-inline-start-width: 4px;
-    border-radius: 6px;
-    padding: 12px;
-    color: var(--error);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
     overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .safety-preserved {
+    color: #fff4f5;
+  }
+  .safety-dialog.critical .atelier-body {
+    background: transparent;
+    padding-top: 20px;
+  }
+  .safety-dialog.critical .safety-actions {
+    padding-top: 14px;
+    margin-top: 4px;
+    border-top: 1px solid #ffffff48;
+  }
+  .safety-dialog.critical button {
+    background: #761326;
+    color: #fff;
+    border-color: #ffb6bf;
+  }
+  .safety-dialog.critical button:hover:not(:disabled) {
+    background: #5d0d1b;
+  }
+  .safety-dialog.critical button.solid {
+    background: #fff4f5;
+    color: #741326;
+    border-color: #fff;
+    font-weight: 700;
+  }
+  .safety-dialog.critical button.solid:hover:not(:disabled) {
+    background: #fff;
+  }
+  .safety-dialog.critical button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 3px;
   }
   .safety-actions {
     display: flex;

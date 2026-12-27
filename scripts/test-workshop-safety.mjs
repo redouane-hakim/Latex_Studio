@@ -83,6 +83,24 @@ try {
   await save.click();
   await dialog.getByRole("alert").waitFor();
   assert.match(await dialog.getByRole("alert").innerText(), /existe déjà/);
+  assert.equal(
+    await dialog.evaluate((el) => el.classList.contains("critical")),
+    true,
+  );
+  assert.equal(
+    await dialog.evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(155, 28, 49)",
+  );
+  assert.equal(
+    await dialog
+      .getByRole("alert")
+      .evaluate((el) => getComputedStyle(el).borderTopWidth),
+    "0px",
+  );
+  assert.equal(
+    await dialog.getByRole("alert").evaluate((el) => el.tagName),
+    "P",
+  );
   assert.equal(await readFile(tex, "utf8"), original);
   assert.equal(await readFile(json, "utf8"), originalJson);
   if (process.env.LATEXED_SAFETY_SCREENSHOT)
@@ -92,6 +110,10 @@ try {
   assert.equal(await cell.inputValue(), "Nouveau contenu");
   await close.click();
   await dialog.waitFor();
+  assert.equal(
+    await dialog.evaluate((el) => el.classList.contains("critical")),
+    false,
+  );
   await dialogButton("Enregistrer et quitter").click();
   await dialog.getByRole("alert").waitFor();
   assert.equal(await table.isVisible(), true);
