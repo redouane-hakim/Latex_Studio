@@ -6,7 +6,23 @@
   import { invoke as call, localStudio, fileBase64, projectId } from '../lib/transport';
   import { basicSetup, EditorView } from 'codemirror';
   import { StateField, StateEffect } from '@codemirror/state';
-  import { Decoration, type DecorationSet } from '@codemirror/view';
+  import { Decoration, keymap, type DecorationSet } from '@codemirror/view';
+  import {
+    acceptCompletion,
+    autocompletion,
+    insertCompletionText,
+    pickedCompletion,
+    type CompletionContext,
+  } from '@codemirror/autocomplete';
+  import {
+    normalizeHistory,
+    remember,
+    declarations,
+    projectDeclarations,
+    suggestions as latexSuggestions,
+    uncomment,
+    type History,
+  } from '../lib/latex-completion';
   const point = StateEffect.define<number>();
   const marker = StateField.define<DecorationSet>({
     create: () => Decoration.none,
@@ -334,7 +350,95 @@
     pending = pending.catch(() => {}).then(write);
     await pending;
   }
+  // A bounded import cache belongs to this editor instance, never another project.
+  const completionSources = new Map<string, Promise<string>>();
+  let commandUsage: History = [];
+  let historyReady = false;
+  async function loadCompletionHistory() {
+    if (historyReady) return;
+    try {
+      commandUsage = normalizeHistory(
+        localStudio
+          ? await invoke<unknown>('completion_history')
+          : JSON.parse(localStorage.getItem('latexed.command-history') ?? '[]'),
+      );
+    } catch {
+      /* autocomplete must work without persistence */
+    }
+    historyReady = true;
+  }
+  function recordCommand(command: string) {
+    commandUsage = remember(commandUsage, command);
+    if (localStudio) {
+      // The server serializes increments, so parallel windows cannot overwrite one another.
+      void invoke('completion_record', { command }).catch(() => {});
+    } else {
+      try {
+        localStorage.setItem('latexed.command-history', JSON.stringify(commandUsage));
+      } catch {
+        /* best effort */
+      }
+    }
+  }
+  function readCompletionSource(name: string) {
+    const previous = completionSources.get(name);
+    if (previous) return previous;
+    if (completionSources.size >= 64) completionSources.clear();
+    const value = invoke<string>('load', { name }).then((s) => s.slice(0, 256 * 1024));
+    completionSources.set(name, value);
+    return value;
+  }
+  async function completion(context: CompletionContext) {
+    if (!/\.(tex|sty|cls|tikz)$/i.test(active) || room || !context.state.selection.main.empty)
+      return null;
+    const text = context.state.doc.toString(),
+      file = active;
+    const before = text.slice(Math.max(0, context.pos - 32768), context.pos);
+    const after = text.slice(context.pos, context.pos + 260);
+    const all = [...names, ...mediaFiles];
+    const options = {
+      before,
+      after,
+      explicit: context.explicit,
+      file,
+      names: all,
+      custom: declarations(text, file),
+      history: commandUsage,
+    };
+    let result = latexSuggestions(options);
+    if (!result) return null;
+    if (result.kind === 'command') {
+      await loadCompletionHistory();
+      const custom = await projectDeclarations(main, file, text, all, readCompletionSource);
+      if (context.aborted || file !== active) return null;
+      result = latexSuggestions({ ...options, custom, history: commandUsage });
+    }
+    if (!result?.options.length) return null;
+    const offset = context.pos - before.length;
+    const isCommand = result.kind === 'command';
+    return {
+      from: offset + result.from,
+      to: offset + result.to,
+      filter: false as const,
+      options: result.options.map((option) => ({
+        label: option.label,
+        displayLabel: isCommand ? '\\' + option.label : option.label,
+        detail: option.detail ?? '',
+        apply: (
+          editor: EditorView,
+          picked: import('@codemirror/autocomplete').Completion,
+          from: number,
+          to: number,
+        ) => {
+          if (isCommand) recordCommand(option.label);
+          const spec = insertCompletionText(editor.state, option.label, from, to);
+          editor.dispatch({ ...spec, annotations: pickedCompletion.of(picked) });
+        },
+      })),
+    };
+  }
   async function refresh() {
+    completionSources.clear();
     const all = await invoke<string[]>(localStudio ? 'tree' : 'files');
     mediaFiles = all.filter((n) => /\.(png|jpe?g|pdf)$/i.test(n));
     folders = all.filter((n) => n.endsWith('/'));
@@ -348,10 +452,13 @@
         ? await invoke<string | null>('room_status', { name })
         : null;
     active = name;
+    completionSources.delete(name);
     onactive(name);
     original = text;
     content = text;
     view?.destroy();
+    let acceptedAt = -1,
+      acceptedCommand = '';
     view = new EditorView({
       parent: host,
       doc: text,
@@ -369,11 +476,62 @@
         ),
         marker,
         basicSetup,
+        autocompletion({
+          override: [completion],
+          activateOnTyping: true,
+          activateOnTypingDelay: 120,
+          interactionDelay: 0,
+          maxRenderedOptions: 12,
+        }),
+        keymap.of([{ key: 'Tab', run: acceptCompletion }]),
+        EditorView.baseTheme({
+          '.cm-tooltip-autocomplete': {
+            backgroundColor: 'var(--soft)',
+            color: 'var(--ink)',
+            border: '1px solid var(--line)',
+            borderRadius: '6px',
+          },
+          '.cm-tooltip-autocomplete ul li[aria-selected=true]': {
+            backgroundColor: 'var(--selected)',
+            color: 'var(--accent)',
+          },
+        }),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ dir: 'auto', 'aria-label': name }),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
+            // Record a manually completed command when its delimiter is typed, not each keystroke.
+            for (const tr of u.transactions) {
+              const picked = tr.annotation(pickedCompletion);
+              if (picked?.displayLabel?.startsWith('\\')) {
+                acceptedAt = tr.newSelection.main.head;
+                acceptedCommand = picked.label;
+                continue;
+              }
+              if (!/\.(tex|sty|cls|tikz)$/i.test(active) || !tr.isUserEvent('input.type')) {
+                acceptedAt = -1;
+                continue;
+              }
+              tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+                const value = inserted.toString();
+                if (fromA !== toA || !/^(?:[^A-Za-z@\\]|\{\}|\[\]|\(\))$/.test(value)) {
+                  acceptedAt = -1;
+                  return;
+                }
+                const line = tr.startState.doc.lineAt(fromA);
+                const prefix = tr.startState.sliceDoc(line.from, fromA);
+                const command = /\\([A-Za-z@]{1,80})$/.exec(prefix)?.[1];
+                if (
+                  command &&
+                  uncomment(prefix) === prefix &&
+                  !/\\\\[A-Za-z@]+$/.test(prefix) &&
+                  !(acceptedAt === fromA && acceptedCommand === command)
+                )
+                  recordCommand(command);
+                acceptedAt = -1;
+              });
+            }
             content = u.state.doc.toString();
             clearTimeout(timer);
             timer = setTimeout(() => void flush().catch((e) => (notice = String(e))), 500);
@@ -748,6 +906,7 @@
   });
   onDestroy(() => {
     clearTimeout(timer);
+    completionSources.clear();
     linter?.dispose();
     view?.destroy();
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
