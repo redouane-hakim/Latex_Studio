@@ -25,7 +25,7 @@
       "required": ["align", "borders", "header"],
       "properties": {
         "align": { "type": "array", "maxItems": 100, "items": { "$ref": "#/definitions/align" } },
-        "borders": { "enum": ["none", "rows", "grid", "booktabs"] },
+        "borders": { "enum": ["none", "rows", "columns", "grid", "booktabs"] },
         "header": { "type": "boolean" },
         "width": { "enum": ["natural", "linewidth"] },
         "wrap": { "type": "boolean" },
@@ -50,6 +50,15 @@
         "align": { "$ref": "#/definitions/align" },
         "bold": { "type": "boolean" },
         "italic": { "type": "boolean" },
+        "border": {
+          "type": "object",
+          "required": ["style", "revision"],
+          "properties": {
+            "style": { "enum": ["none", "rows", "columns", "grid"] },
+            "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+          },
+          "additionalProperties": false
+        },
         "rowspan": { "type": "integer", "minimum": 1, "maximum": 500 },
         "colspan": { "type": "integer", "minimum": 1, "maximum": 100 }
       },

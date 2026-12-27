@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyBorderScope,
+  resolvedBorders,
+  transposeBorderStyles,
   changeAxis,
   copyTable,
   defaults,
@@ -239,5 +242,106 @@ describe('sélections, fusions et organisation', () => {
     const output = table('aligned', s.rows, s.format);
     expect(output.tex).toContain('\\begin{tabular}{ll}');
     expect(output.tex).toContain('\\multicolumn{1}{r}{C} & D');
+  });
+});
+
+describe('bordures ciblées et priorité chronologique', () => {
+  const sample = () =>
+    state([
+      ['A', 'B', 'C'],
+      ['D', 'E', 'F'],
+      ['G', 'H', 'I'],
+    ]);
+  const cell = (r: number, c: number) => range({ r, c });
+  it('autorise une première ligne quadrillée et une seconde uniquement horizontale', () => {
+    const s = sample();
+    applyBorderScope(s, cell(0, 0), 'row', 'grid');
+    applyBorderScope(s, cell(1, 0), 'row', 'rows');
+    const e = resolvedBorders(s.rows, s.format);
+    expect(e.vertical).toEqual([
+      [true, true, true, true],
+      [false, false, false, false],
+      [false, false, false, false],
+    ]);
+    expect(e.horizontal).toEqual([
+      [true, true, true],
+      [true, true, true],
+      [true, true, true],
+      [false, false, false],
+    ]);
+    const out = table('mixed', s.rows, s.format);
+    expect(out.model.version).toBe(2);
+    expect(out.tex).toContain(
+      '\\multicolumn{1}{|l}{A} & \\multicolumn{1}{|l}{B} & \\multicolumn{1}{|l|}{C}',
+    );
+    expect(out.tex).toContain('\\multicolumn{1}{l}{D} & \\multicolumn{1}{l}{E}');
+  });
+  it('applique le dernier réglage au croisement et aux bords adjacents, même après réouverture', () => {
+    const s = sample();
+    applyBorderScope(s, cell(0, 0), 'row', 'grid');
+    applyBorderScope(s, cell(1, 1), 'column', 'none');
+    let e = resolvedBorders(s.rows, s.format);
+    expect(e.vertical[0]).toEqual([true, false, false, true]);
+    expect(e.horizontal[0]).toEqual([true, false, true]);
+    const saved = loadTable(JSON.parse(JSON.stringify(table('mixed', s.rows, s.format).model)));
+    expect(resolvedBorders(saved.rows, saved.format)).toEqual(e);
+    applyBorderScope(saved, cell(0, 0), 'row', 'grid');
+    e = resolvedBorders(saved.rows, saved.format);
+    expect(e.vertical[0]).toEqual([true, true, true, true]);
+    expect(e.horizontal[0]).toEqual([true, true, true]);
+    expect(e.horizontal[1]).toEqual([true, true, true]);
+  });
+  it('repart du style global lorsque Tout le tableau est appliqué', () => {
+    const s = sample();
+    applyBorderScope(s, cell(1, 1), 'cell', 'none');
+    applyBorderScope(s, cell(0, 0), 'table', 'grid');
+    expect(s.rows.every((row) => row.every((c) => !c.border))).toBe(true);
+    expect(resolvedBorders(s.rows, s.format).vertical[1]).toEqual([true, true, true, true]);
+  });
+  it('préserve les réglages en déplaçant et dupliquant une ligne et une colonne', () => {
+    const s = sample();
+    applyBorderScope(s, cell(0, 0), 'row', 'grid');
+    applyBorderScope(s, cell(1, 1), 'cell', 'columns');
+    changeAxis(s, 'row', 0, 'forward');
+    expect(s.rows[1]?.[0]?.border?.style).toBe('grid');
+    changeAxis(s, 'column', 1, 'duplicate');
+    expect(s.rows[0]?.[2]?.border?.style).toBe('columns');
+    changeAxis(s, 'column', 1, 'remove');
+    expect(s.rows[0]?.[1]?.border?.style).toBe('columns');
+  });
+  it('masque les arêtes internes aux fusions sans perdre les personnalisations après scission', () => {
+    const s = sample();
+    applyBorderScope(s, cell(0, 0), 'row', 'grid');
+    mergeCells(s.rows, { top: 0, left: 0, bottom: 0, right: 1 }, true);
+    expect(resolvedBorders(s.rows, s.format).vertical[0]?.[1]).toBe(false);
+    expect(s.rows[0]?.[1]?.border?.style).toBe('grid');
+    splitCells(s.rows, cell(0, 0));
+    expect(resolvedBorders(s.rows, s.format).vertical[0]?.[1]).toBe(true);
+  });
+  it('ne propage pas un réglage de ligne à une autre ligne fusionnée', () => {
+    const s = sample();
+    mergeCells(s.rows, { top: 0, left: 0, bottom: 1, right: 0 }, true);
+    applyBorderScope(s, cell(0, 1), 'row', 'grid');
+    expect(s.rows[1]?.[1]?.border).toBeUndefined();
+    expect(resolvedBorders(s.rows, s.format).horizontal[1]?.[0]).toBe(false);
+  });
+  it('génère des cline partielles et des colonnes p de largeur bornée avec wrap', () => {
+    const s = sample();
+    s.format.wrap = true;
+    applyBorderScope(s, cell(0, 1), 'column', 'rows');
+    const out = table('wrapped', s.rows, s.format);
+    expect(out.tex).toContain('\\cline{2-2}');
+    expect(out.tex).toContain('\\dimexpr');
+    expect(out.packages).toContain('array');
+    expect(loadTable(out.model).rows).toEqual(s.rows);
+  });
+  it('inverse horizontales/verticales à la transposition et refuse une révision invalide', () => {
+    const s = sample();
+    applyBorderScope(s, cell(0, 0), 'row', 'rows');
+    transposeBorderStyles(s);
+    expect(s.rows[0]?.[1]?.border?.style).toBe('columns');
+    const model = table('test', s.rows, s.format).model;
+    if (model.rows[0]?.[0]?.border) model.rows[0][0].border.revision = -1;
+    expect(() => loadTable(model)).toThrow();
   });
 });
