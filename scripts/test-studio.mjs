@@ -271,6 +271,50 @@ workshopTest: try {
         exact: true,
       })
       .click();
+  // Regression from the real screen recording: full text width, no wrap,
+  // no borders. Reapplying None to one column must not introduce p columns
+  // / dimexpr / mbox or even a new undo entry.
+  const code = () => tableWorkshop.locator(".workshop-drawer pre").innerText();
+  const widthSelector = tableWorkshop.getByLabel("Largeur", { exact: true });
+  await widthSelector.selectOption("linewidth");
+  await selectEntireTable();
+  await chooseBorder("Aucune");
+  const beforeNoop = await code();
+  assert.match(beforeNoop, /\\begin\{tabular\*\}\{\\linewidth\}/);
+  assert.doesNotMatch(beforeNoop, /\\dimexpr|\\mbox/);
+  await headerColumn(2).click();
+  await chooseBorder("Aucune");
+  assert.equal(await code(), beforeNoop);
+  await headerRow(2).click();
+  await tableWorkshop
+    .getByRole("button", { name: "Bordures : Aucune", exact: true })
+    .click();
+  assert.equal(await code(), beforeNoop);
+  await tableWorkshop.getByLabel("2,2", { exact: true }).click();
+  await tableWorkshop
+    .getByRole("button", { name: "Bordures : Aucune", exact: true })
+    .click();
+  assert.equal(await code(), beforeNoop);
+  await tableWorkshop.getByTitle("Ctrl+Z", { exact: true }).click();
+  assert.doesNotMatch(await code(), /\\begin\{tabular\*\}/);
+  await tableWorkshop.getByTitle("Ctrl+Y", { exact: true }).click();
+  assert.equal(await code(), beforeNoop);
+  await headerColumn(2).click();
+  await chooseBorder("Grille");
+  assert.notEqual(await code(), beforeNoop);
+  await chooseBorder("Aucune");
+  assert.equal(await code(), beforeNoop);
+  // The last real action is undoable, unlike the redundant ones.
+  await tableWorkshop.getByTitle("Ctrl+Z", { exact: true }).click();
+  assert.notEqual(await code(), beforeNoop);
+  await tableWorkshop.getByTitle("Ctrl+Y", { exact: true }).click();
+  assert.equal(await code(), beforeNoop);
+  await selectEntireTable();
+  await chooseBorder("Aucune");
+  await widthSelector.selectOption("natural");
+  console.log(
+    "OK · bordures déjà absentes : code inchangé sur largeur du texte",
+  );
   // Shift+click extends same-type selections; switching header/cell types starts a fresh range.
   await headerRow(1).click();
   await headerRow(2).click({ modifiers: ["Shift"] });
@@ -770,6 +814,90 @@ workshopTest: try {
   await tableWorkshop
     .getByRole("button", { name: "Fermer l’atelier", exact: true })
     .click();
+  // A generated #21 pair containing redundant local border overrides must
+  // reopen without a false manual-edit conflict, then migrate only on save.
+  const oldWide = {
+    model: {
+      version: 2,
+      name: "tableau-copie",
+      environment: "tabular",
+      rows: [
+        [
+          {
+            content: "A",
+          },
+          {
+            content: "B",
+            border: {
+              style: "none",
+              revision: 1,
+            },
+          },
+        ],
+        [
+          {
+            content: "C",
+          },
+          {
+            content: "D",
+            border: {
+              style: "none",
+              revision: 1,
+            },
+          },
+        ],
+      ],
+      format: {
+        align: [],
+        borders: "none",
+        header: false,
+        width: "linewidth",
+      },
+      packages: ["array"],
+    },
+    tex: "\\noindent\\begin{tabular}{>{\\raggedright\\arraybackslash}p{\\dimexpr(\\linewidth-3\\arrayrulewidth)/2*1-2\\tabcolsep\\relax}>{\\raggedright\\arraybackslash}p{\\dimexpr(\\linewidth-3\\arrayrulewidth)/2*1-2\\tabcolsep\\relax}}\n\\mbox{A} & \\mbox{B} \\\\\n\\mbox{C} & \\mbox{D} \\\\\n\\end{tabular}",
+  };
+  const wideModelPath = path.join(project, "Tableau", "tableau-copie.tab.json");
+  const wideTexPath = path.join(project, "Tableau", "tableau-copie.tex");
+  await writeFile(wideModelPath, JSON.stringify(oldWide.model, null, 2));
+  await writeFile(wideTexPath, oldWide.tex);
+  await tree
+    .getByRole("button", {
+      name: "Tableau/tableau-copie.tab.json",
+      exact: true,
+    })
+    .click();
+  await tableWorkshop.waitFor();
+  const migrated = await code();
+  assert.match(migrated, /\\begin\{tabular\*\}/);
+  assert.doesNotMatch(migrated, /\\dimexpr|\\mbox/);
+  assert.equal(await readFile(wideTexPath, "utf8"), oldWide.tex);
+  await tableWorkshop
+    .getByRole("button", { name: "Enregistrer", exact: true })
+    .click();
+  await tableWorkshop
+    .getByText(/Enregistré : Tableau\/tableau-copie.tex/)
+    .waitFor();
+  assert.equal(await readFile(wideTexPath, "utf8"), migrated);
+  assert.equal(
+    JSON.parse(await readFile(wideModelPath, "utf8")).environment,
+    "tabular*",
+  );
+  const migratedResponse = page.waitForResponse(
+    (r) => r.url().endsWith("/api/workshop_preview"),
+    { timeout: 180000 },
+  );
+  await tableWorkshop
+    .getByRole("button", { name: "Compiler l’aperçu", exact: true })
+    .click();
+  const migratedPdf = await (await migratedResponse).json();
+  assert.equal(migratedPdf.success, true, migratedPdf.log);
+  assert.equal(Buffer.from(migratedPdf.pdf).subarray(0, 5).toString(), "%PDF-");
+  await tableWorkshop
+    .getByRole("button", { name: "Fermer l’atelier", exact: true })
+    .click();
+  await tableWorkshop.waitFor({ state: "hidden" });
+  console.log("OK · ancien tableau #21 compacté sans conflit ni ressaisie");
   await tree
     .getByRole("button", { name: "TikZ/schema.tikz.json", exact: true })
     .click();

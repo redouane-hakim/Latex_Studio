@@ -155,6 +155,7 @@ const isBorderStyle = (value: unknown): value is BorderStyle =>
   value === 'none' || value === 'rows' || value === 'columns' || value === 'grid';
 const sameOwner = (a: Position | undefined, b: Position | undefined) =>
   !!a && !!b && a.r === b.r && a.c === b.c;
+const sameEdges = (a: BorderEdges, b: BorderEdges) => JSON.stringify(a) === JSON.stringify(b);
 export function selectionBorderScope(rows: Cell[][], rect: Range): BorderScope {
   const allRows = rect.top === 0 && rect.bottom === rows.length - 1;
   const allColumns = rect.left === 0 && rect.right === present(rows[0]).length - 1;
@@ -193,6 +194,10 @@ export function applyBorderScope(
     target.left > target.right
   )
     throw Error('Sélection hors du tableau.');
+  // A local style that leaves every rendered edge unchanged is not an edit.
+  // Keep both the previous overrides and their chronological revisions intact.
+  const before = resolvedBorders(rows, format);
+  const previous = rows.map((row) => row.map((cell) => cell.border));
   // The revision travels with a cell during row/column operations. Compacting revisions
   // keeps ordering exact even after a manually imported file with a huge revision.
   const revisions = [
@@ -208,6 +213,14 @@ export function applyBorderScope(
   const revision = revisions.length + 1;
   for (let r = target.top; r <= target.bottom; r++)
     for (let c = target.left; c <= target.right; c++) at(rows, r, c).border = { style, revision };
+  if (sameEdges(before, resolvedBorders(rows, format))) {
+    for (let r = 0; r < rows.length; r++)
+      for (let c = 0; c < present(rows[r]).length; c++) {
+        const old = previous[r]?.[c];
+        if (old) at(rows, r, c).border = old;
+        else delete at(rows, r, c).border;
+      }
+  }
 }
 export function resolvedBorders(rows: Cell[][], format: Format): BorderEdges {
   const owners = ownerMap(rows),
@@ -566,14 +579,15 @@ const isAdvanced = (rows: Cell[][], format: Format) =>
         /[\r\n]/.test(cell.content),
     ),
   );
-// legacyScoped is only for verifying the source of previously saved workshop
-// pairs; new previews and saves always use the compact generator.
+// Compatibility modes are for verifying generated sidecars from earlier builds.
+// New previews and saves always use the current compact generator.
 export function table(
   name: string,
   text: string | Cell[][],
   settings = defaults(),
-  legacyScoped = false,
+  compatibility: boolean | 'compact-v21' = false,
 ) {
+  const legacyScoped = compatibility === true;
   const rows: Cell[][] =
     typeof text === 'string'
       ? parseDelimited(text.trim(), ';').map((row) =>
@@ -591,10 +605,7 @@ export function table(
   // to ordinary styles, without changing the saved model or override revisions.
   let renderStyle = format.borders;
   let scoped = hasOverrides;
-  // A legacy fixed-width non-wrapping table uses equal-width p columns
-  // instead of tabular*'s elastic spacing. Keep that layout, but still
-  // compact its vertical rules using the preamble below.
-  if (edges && !legacyScoped && !(format.width === 'linewidth' && !format.wrap)) {
+  if (edges && !legacyScoped) {
     const plain = rows.map((row) =>
       row.map((cell) => {
         const copy = { ...cell };
@@ -602,12 +613,21 @@ export function table(
         return copy;
       }),
     );
-    for (const style of ['none', 'rows', 'columns', 'grid'] as const) {
-      const candidate = resolvedBorders(plain, { ...format, borders: style });
-      if (JSON.stringify(candidate) === JSON.stringify(edges)) {
-        renderStyle = style;
-        scoped = false;
-        break;
+    // A previous build could leave redundant local overrides even though the
+    // visible edges equal the original global style. Honor that original
+    // style and layout first, including tabular* without a single mbox.
+    if (compatibility !== 'compact-v21' && sameEdges(resolvedBorders(plain, format), edges)) {
+      scoped = false;
+    } else if (!(format.width === 'linewidth' && !format.wrap)) {
+      // A genuinely different legacy fixed-width layout retains equal-width
+      // p columns instead of changing to tabular* elastic spacing.
+      for (const style of ['none', 'rows', 'columns', 'grid'] as const) {
+        const candidate = resolvedBorders(plain, { ...format, borders: style });
+        if (sameEdges(candidate, edges)) {
+          renderStyle = style;
+          scoped = false;
+          break;
+        }
       }
     }
   }
