@@ -247,17 +247,106 @@ workshopTest: try {
   const alignment = tableWorkshop.getByRole("combobox", { name: /Colonne 2/ });
   assert.equal(await alignment.inputValue(), "l");
   await alignment.selectOption("r");
-  async function chooseBorder(name, scope) {
+  async function chooseBorder(name) {
     await tableWorkshop
-      .getByRole("button", { name: "Bordures", exact: true })
+      .getByRole("button", { name: "Choisir le style de bordure", exact: true })
       .click();
-    if (scope)
-      await tableWorkshop
-        .getByRole("button", { name: "Portée : " + scope, exact: true })
-        .click();
     await tableWorkshop.getByRole("button", { name, exact: true }).click();
   }
-  await chooseBorder("Booktabs · publication", "Tableau");
+  const headerRow = (n) =>
+    tableWorkshop.getByRole("button", {
+      name: "Sélectionner ligne " + n,
+      exact: true,
+    });
+  const headerColumn = (n) =>
+    tableWorkshop.getByRole("button", {
+      name: "Sélectionner colonne " + n,
+      exact: true,
+    });
+  const selectedCells = () => tableWorkshop.locator("td.marked").count();
+  const selectEntireTable = () =>
+    tableWorkshop
+      .getByRole("button", {
+        name: "Sélectionner tout le tableau",
+        exact: true,
+      })
+      .click();
+  // Shift+click extends same-type selections; switching header/cell types starts a fresh range.
+  await headerRow(1).click();
+  await headerRow(2).click({ modifiers: ["Shift"] });
+  assert.equal(await selectedCells(), 6);
+  await headerColumn(2).click({ modifiers: ["Shift"] });
+  assert.equal(await selectedCells(), 3);
+  await headerColumn(3).click({ modifiers: ["Shift"] });
+  assert.equal(await selectedCells(), 6);
+  await tableWorkshop
+    .getByLabel("1,1", { exact: true })
+    .click({ modifiers: ["Shift"] });
+  assert.equal(await selectedCells(), 1);
+  await tableWorkshop
+    .getByLabel("1,3", { exact: true })
+    .click({ modifiers: ["Shift"] });
+  assert.equal(await selectedCells(), 3);
+  await headerRow(2).click();
+  await chooseBorder("Horizontales");
+  await headerRow(3).click();
+  await tableWorkshop
+    .getByRole("button", { name: "Bordures : Horizontales", exact: true })
+    .click();
+  // A full rectangle selected through actual cells must produce the compact global grid.
+  await tableWorkshop.getByLabel("1,1", { exact: true }).click();
+  await tableWorkshop
+    .getByLabel("3,3", { exact: true })
+    .click({ modifiers: ["Shift"] });
+  assert.equal(await selectedCells(), 9);
+  await chooseBorder("Grille");
+  const compact = await tableWorkshop
+    .locator(".workshop-drawer pre")
+    .innerText();
+  assert.match(compact, /\\begin\{tabular\}\{\|l\|r\|l\|\}/);
+  assert.doesNotMatch(compact, /\\multicolumn/);
+  if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
+    const preview = page.waitForResponse(
+      (r) => r.url().endsWith("/api/workshop_preview"),
+      { timeout: 180000 },
+    );
+    await tableWorkshop
+      .getByRole("button", { name: "Compiler l’aperçu", exact: true })
+      .click();
+    assert.equal((await (await preview).json()).success, true);
+    await tableWorkshop.locator(".workshop-preview canvas.sheet").waitFor();
+    const picker = tableWorkshop.getByRole("button", {
+      name: "Choisir le style de bordure",
+      exact: true,
+    });
+    await picker.click();
+    await tableWorkshop
+      .getByRole("button", { name: "Grille", exact: true })
+      .waitFor();
+    await page.screenshot({
+      path: path.join(
+        process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR,
+        "compact-table-grid.png",
+      ),
+    });
+    await picker.click();
+  }
+
+  // The same preset stays chosen when selecting another range and can be applied directly.
+  await headerRow(2).click();
+  await chooseBorder("Aucune");
+  await headerRow(3).click();
+  await tableWorkshop
+    .getByRole("button", { name: "Bordures : Aucune", exact: true })
+    .click();
+  assert.equal(
+    await tableWorkshop
+      .getByRole("button", { name: "Appliquer les bordures", exact: true })
+      .count(),
+    0,
+  );
+  await selectEntireTable();
+  await chooseBorder("Booktabs · publication");
   await tableWorkshop.getByLabel("En-tête").check();
   await tableWorkshop.getByLabel("1,3", { exact: true }).fill("Unité");
   // Selection and merge must preserve text from the covered cells, with explicit confirmation.
@@ -554,10 +643,6 @@ workshopTest: try {
     0,
   );
   await tableWorkshop.getByLabel("2,1", { exact: true }).fill("Vérification");
-  const borderApply = tableWorkshop.getByRole("button", {
-    name: "Appliquer les bordures",
-    exact: true,
-  });
   const rowHeader = (n) =>
     tableWorkshop.getByRole("button", {
       name: "Sélectionner ligne " + n,
@@ -575,7 +660,9 @@ workshopTest: try {
       .locator(".border-mark.left");
   await rowHeader(2).click();
   await chooseBorder("Grille");
-  await borderApply.click();
+  await tableWorkshop
+    .getByRole("button", { name: "Bordures : Grille", exact: true })
+    .click();
   assert.equal(await leftMarks(2, 1).count(), 1);
   await rowHeader(3).click();
   await chooseBorder("Horizontales");
@@ -609,7 +696,7 @@ workshopTest: try {
   if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
     await tableWorkshop.locator(".workshop-preview canvas.sheet").waitFor();
     const picker = tableWorkshop.getByRole("button", {
-      name: "Bordures",
+      name: "Choisir le style de bordure",
       exact: true,
     });
     await picker.click();
