@@ -6,6 +6,11 @@ import {
   deleteShapes,
   drawing,
   loadDrawing,
+  defaultRoute,
+  linkGeometry,
+  moveRouteHandle,
+  translateRoute,
+  insertWaypoint,
   resolveLink,
   shapeSize,
   validLink,
@@ -195,5 +200,136 @@ describe('TikZ geometry and per-selection edits', () => {
     const changed = resolveLink(required(links[0]), stroke);
     expect(original).toMatchObject({ weight: 0.6, lineStyle: 'solid', tip: 'default' });
     expect(changed).toMatchObject({ weight: 1.2, lineStyle: 'dotted', tip: 'stealth' });
+  });
+});
+
+describe('Adjustable connector routes', () => {
+  const a = required(nodes[0]),
+    b = required(nodes[1]);
+  const edge: Link = { from: 0, to: 1, fromAnchor: 'east', toAnchor: 'west', label: 'Flux' };
+  it('round-trips each route without changing legacy straight source; uses native TikZ paths', () => {
+    const routes: Link[] = [
+      {
+        ...edge,
+        route: {
+          type: 'polyline',
+          points: [
+            { x: 90, y: 20 },
+            { x: 110, y: 30 },
+          ],
+        },
+      },
+      { ...edge, route: { type: 'orthogonal', axis: 'x', position: 85 } },
+      { ...edge, route: { type: 'orthogonal', axis: 'y', position: 20 } },
+      {
+        ...edge,
+        route: {
+          type: 'curve',
+          points: [
+            { x: 80, y: 5 },
+            { x: 100, y: 5 },
+          ],
+        },
+      },
+    ];
+    const d = drawing('routes', nodes, true, { ...defaultStroke(), links: routes });
+    expect(d.tex).toContain('(n0.east) -- node[midway,above,align=center] {Flux} (2.25,-0.5)');
+    expect(d.tex).toContain('(lxroute1 |- n0.east)');
+    expect(d.tex).toContain('(n1.west |- lxroute2)');
+    expect(d.tex).toContain('.. controls (2,-0.125) and (2.5,-0.125) ..');
+    expect(d.packages).toEqual(['tikz']);
+    const restored = loadDrawing(JSON.parse(JSON.stringify(d.model)));
+    expect(restored.stroke.links).toEqual(routes);
+    expect(drawing('routes', restored.items, restored.arrows, restored.stroke).tex).toBe(d.tex);
+    expect(drawing('straight', nodes, true, { ...defaultStroke(), links: [edge] }).tex).toContain(
+      '(n0.east) -- node[midway,above,align=center] {Flux} (n1.west);',
+    );
+  });
+  it('rejects invalid route coordinates, excessive points, mixed cases and injected text', () => {
+    for (const route of [
+      { type: 'unknown' },
+      { type: 'polyline', points: [] },
+      { type: 'polyline', points: Array.from({ length: 33 }, () => ({ x: 1, y: 2 })) },
+      {
+        type: 'curve',
+        points: [
+          { x: NaN, y: 2 },
+          { x: 1, y: 2 },
+        ],
+      },
+      { type: 'curve', points: [{ x: 1, y: 2 }] },
+      {
+        type: 'curve',
+        points: [
+          { x: 1, y: 2 },
+          { x: 3, y: 4 },
+        ],
+        axis: 'x',
+      },
+      { type: 'orthogonal', axis: 't', position: 4 },
+      { type: 'orthogonal', axis: 'x', position: Infinity },
+      { type: 'polyline', points: [{ x: '0) \\input{bad}', y: 2 }] },
+    ])
+      expect(validLink({ ...edge, route }, nodes.length)).toBe(false);
+  });
+  it('keeps orthogonal segments square and anchored even after endpoint relocation', () => {
+    const link: Link = { from: 0, to: 1, route: { type: 'orthogonal', axis: 'x', position: 100 } };
+    let g = linkGeometry(a, b, link);
+    expect(g.fromAnchor).toBe('east');
+    expect(g.toAnchor).toBe('west');
+    expect(g.points).toEqual([
+      { x: 60, y: 60 },
+      { x: 100, y: 60 },
+      { x: 100, y: 80 },
+      { x: 110, y: 80 },
+    ]);
+    const moved = { ...b, x: 240, y: 120 };
+    g = linkGeometry(a, moved, link);
+    expect(g.points).toEqual([
+      { x: 60, y: 60 },
+      { x: 100, y: 60 },
+      { x: 100, y: 120 },
+      { x: 210, y: 120 },
+    ]);
+    expect(moveRouteHandle(required(link.route), 0, { x: 130, y: 50 })).toEqual({
+      type: 'orthogonal',
+      axis: 'x',
+      position: 130,
+    });
+    expect(translateRoute(required(link.route), 15, 22)).toEqual({
+      type: 'orthogonal',
+      axis: 'x',
+      position: 115,
+    });
+  });
+  it('creates controllable curves, moves one control and keeps labels on the curved midpoint', () => {
+    const route = required(defaultRoute('curve', a, b, edge));
+    expect(route.type).toBe('curve');
+    const moved = moveRouteHandle(route, 0, { x: 90, y: -10 });
+    expect(moved.type).toBe('curve');
+    const g = linkGeometry(a, b, { ...edge, route: moved });
+    expect(g.handles[0]).toEqual({ x: 90, y: -10 });
+    expect(g.handles[1]).toEqual(linkGeometry(a, b, { ...edge, route }).handles[1]);
+    expect(g.path).toContain(' C 90 -10');
+    expect(g.labelAt.y).toBeLessThan((g.start.y + g.end.y) / 2);
+  });
+  it('inserts points by nearest segment, preserves ordering and translates controls with both nodes', () => {
+    const route = insertWaypoint(a, b, edge, { x: 80, y: 35 });
+    expect(route).toEqual({ type: 'polyline', points: [{ x: 80, y: 35 }] });
+    const result = insertWaypoint(a, b, { ...edge, route }, { x: 98, y: 55 });
+    expect(result).toEqual({
+      type: 'polyline',
+      points: [
+        { x: 80, y: 35 },
+        { x: 98, y: 55 },
+      ],
+    });
+    expect(translateRoute(result, 10, -15)).toEqual({
+      type: 'polyline',
+      points: [
+        { x: 90, y: 20 },
+        { x: 108, y: 40 },
+      ],
+    });
   });
 });
