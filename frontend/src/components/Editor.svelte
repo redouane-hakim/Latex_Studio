@@ -978,7 +978,7 @@
             style,
           ).tex;
         }
-      } else baseline = generate().tex;
+      } else baseline = isTable ? table(asset, rows, format, true).tex : generate().tex;
     } catch {
       /* Unknown legacy extras require Save As, never overwrite. */
     }

@@ -200,7 +200,8 @@
           <ol>
             <li>
               Cliquez sur une cellule, un numéro de ligne ou une lettre de colonne. Glissez, ou
-              faites <kbd>Maj</kbd>+clic pour sélectionner une plage.
+              faites <kbd>Maj</kbd>+clic pour étendre la plage du même type (cellules, lignes ou
+              colonnes).
             </li>
             <li>
               Collez un bloc depuis Excel/Sheets avec <kbd>Ctrl</kbd>+<kbd>V</kbd>, ou utilisez
@@ -208,9 +209,10 @@
               séparer les cellules.
             </li>
             <li>
-              Ouvrez <strong>Bordures</strong> ; choisissez une portée (cellules, lignes, colonnes, tableau),
-              puis un dessin de bordure. Le dernier style appliqué gagne à chaque intersection. Les traits
-              fins de la grille servent de guides, les traits renforcés sont exportés.
+              Sélectionnez les cellules en bleu, puis cliquez sur <strong>Bordures</strong> pour appliquer
+              le dernier style. Utilisez la flèche voisine pour en choisir un autre. La portée est déduite
+              de la sélection ; le dernier style appliqué gagne à chaque intersection. Les traits fins
+              de la grille servent de guides, les traits renforcés sont exportés.
             </li>
             <li>
               Dans les propriétés, choisissez l’alignement, la largeur, le retour à la ligne, la

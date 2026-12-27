@@ -155,6 +155,15 @@ const isBorderStyle = (value: unknown): value is BorderStyle =>
   value === 'none' || value === 'rows' || value === 'columns' || value === 'grid';
 const sameOwner = (a: Position | undefined, b: Position | undefined) =>
   !!a && !!b && a.r === b.r && a.c === b.c;
+export function selectionBorderScope(rows: Cell[][], rect: Range): BorderScope {
+  const allRows = rect.top === 0 && rect.bottom === rows.length - 1;
+  const allColumns = rect.left === 0 && rect.right === present(rows[0]).length - 1;
+  return allRows && allColumns ? 'table' : allColumns ? 'row' : allRows ? 'column' : 'cell';
+}
+export function applySelectionBorders(state: TableState, rect: Range, style: Format['borders']) {
+  const target = expandedRange(state.rows, rect);
+  applyBorderScope(state, target, selectionBorderScope(state.rows, target), style);
+}
 export function applyBorderScope(
   state: TableState,
   rect: Range,
@@ -557,7 +566,14 @@ const isAdvanced = (rows: Cell[][], format: Format) =>
         /[\r\n]/.test(cell.content),
     ),
   );
-export function table(name: string, text: string | Cell[][], settings = defaults()) {
+// legacyScoped is only for verifying the source of previously saved workshop
+// pairs; new previews and saves always use the compact generator.
+export function table(
+  name: string,
+  text: string | Cell[][],
+  settings = defaults(),
+  legacyScoped = false,
+) {
   const rows: Cell[][] =
     typeof text === 'string'
       ? parseDelimited(text.trim(), ';').map((row) =>
@@ -568,11 +584,36 @@ export function table(name: string, text: string | Cell[][], settings = defaults
   if (!width) throw Error('Tableau vide.');
   const format = validateFormat(settings, width);
   const owners = ownerMap(rows);
-  const scoped = rows.some((row) => row.some((cell) => cell.border !== undefined));
-  const edges = scoped ? resolvedBorders(rows, format) : null;
-  const grid = format.borders === 'grid';
-  const verticalOnly = format.borders === 'columns';
-  const booktabs = format.borders === 'booktabs';
+  const hasOverrides = rows.some((row) => row.some((cell) => cell.border !== undefined));
+  const edges = hasOverrides ? resolvedBorders(rows, format) : null;
+  // Old models may encode a whole-table action as individual cell overrides.
+  // Compare actual visible edges (including merged cells and the header rule)
+  // to ordinary styles, without changing the saved model or override revisions.
+  let renderStyle = format.borders;
+  let scoped = hasOverrides;
+  // A legacy fixed-width non-wrapping table uses equal-width p columns
+  // instead of tabular*'s elastic spacing. Keep that layout, but still
+  // compact its vertical rules using the preamble below.
+  if (edges && !legacyScoped && !(format.width === 'linewidth' && !format.wrap)) {
+    const plain = rows.map((row) =>
+      row.map((cell) => {
+        const copy = { ...cell };
+        delete copy.border;
+        return copy;
+      }),
+    );
+    for (const style of ['none', 'rows', 'columns', 'grid'] as const) {
+      const candidate = resolvedBorders(plain, { ...format, borders: style });
+      if (JSON.stringify(candidate) === JSON.stringify(edges)) {
+        renderStyle = style;
+        scoped = false;
+        break;
+      }
+    }
+  }
+  const grid = renderStyle === 'grid';
+  const verticalOnly = renderStyle === 'columns';
+  const booktabs = renderStyle === 'booktabs';
   const wrap = !!format.wrap;
   const wide = wrap || format.width === 'linewidth';
   const scopedWide = scoped && wide;
@@ -600,14 +641,56 @@ export function table(name: string, text: string | Cell[][], settings = defaults
     n +
     '-2\\tabcolsep\\relax';
   const baseVertical = !scoped && (grid || verticalOnly);
-  const cols = Array.from({ length: width }, (_, j) =>
-    scopedWide
-      ? column(alignAt(j), 'p{' + scopedWidth(1) + '}')
-      : wrap
-        ? column(alignAt(j), 'X')
-        : alignAt(j),
-  ).join(baseVertical ? '|' : '');
-  let spec = baseVertical ? '|' + cols + '|' : cols;
+  // For mixed styles, choose the most frequent ordinary row pattern for the
+  // tabular preamble. Rows that match need no per-cell multicolumn wrappers.
+  // Keep explicit per-cell specs on rows with spanning cells or custom
+  // alignment so TeX's boundary ownership at multicolumns stays unchanged.
+  const explicitGeometry = rows.map((row, i) =>
+    row.some((cell, j) => {
+      const p = present(owners[i]?.[j]);
+      return (
+        p.r !== i ||
+        p.c !== j ||
+        span(cell.rowspan) > 1 ||
+        span(cell.colspan) > 1 ||
+        (cell.align !== undefined && cell.align !== alignAt(j))
+      );
+    }),
+  );
+  let preambleEdges = Array<boolean>(width + 1).fill(baseVertical);
+  if (scoped && edges && !legacyScoped) {
+    const patterns = new Map<string, { edges: boolean[]; count: number }>();
+    for (let i = 0; i < rows.length; i++) {
+      if (explicitGeometry[i]) continue;
+      const line = present(edges.vertical[i]);
+      const key = line.map(Number).join('');
+      const existing = patterns.get(key);
+      if (existing) existing.count++;
+      else patterns.set(key, { edges: line, count: 1 });
+    }
+    let best = 0;
+    for (const pattern of patterns.values())
+      if (pattern.count > best) {
+        preambleEdges = pattern.edges;
+        best = pattern.count;
+      }
+  }
+  const explicitRow = (i: number) =>
+    scoped &&
+    (legacyScoped ||
+      explicitGeometry[i] ||
+      present(edges?.vertical[i]).some((visible, j) => visible !== preambleEdges[j]));
+  const cols = Array.from(
+    { length: width },
+    (_, j) =>
+      (preambleEdges[j] ? '|' : '') +
+      (scopedWide
+        ? column(alignAt(j), 'p{' + scopedWidth(1) + '}')
+        : wrap
+          ? column(alignAt(j), 'X')
+          : alignAt(j)),
+  ).join('');
+  let spec = cols + (preambleEdges[width] ? '|' : '');
   if (wide && !wrap && !scopedWide) spec = '@{\\extracolsep{\\fill}}' + spec;
   const environment = scopedWide ? 'tabular' : wrap ? 'tabularx' : wide ? 'tabular*' : 'tabular';
   const beginning =
@@ -680,7 +763,7 @@ export function table(name: string, text: string | Cell[][], settings = defaults
       value = '\\multirow{' + span(cell.rowspan) + '}{' + (wrap ? '=' : '*') + '}{' + value + '}';
     }
     if (
-      scoped ||
+      explicitRow(i) ||
       span(cell.colspan) > 1 ||
       (cell.align !== undefined && cell.align !== alignAt(j))
     ) {
@@ -723,7 +806,7 @@ export function table(name: string, text: string | Cell[][], settings = defaults
     return ranges.join(' ');
   };
   const texRows: string[] = [];
-  const fullRule = grid || format.borders === 'rows';
+  const fullRule = grid || renderStyle === 'rows';
   if (scoped) {
     const rule = scopedRule(0);
     if (rule) texRows.push(rule);
@@ -738,7 +821,7 @@ export function table(name: string, text: string | Cell[][], settings = defaults
       if (i === p.r) values.push(cellTex(anchor, i, j));
       else
         values.push(
-          scoped || n > 1
+          explicitRow(i) || n > 1
             ? '\\multicolumn{' + n + '}{' + mergedSpec(anchor.align ?? alignAt(j), n, i, j) + '}{}'
             : '',
         );

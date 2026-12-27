@@ -3,7 +3,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import Icon from './Icon.svelte';
   import {
-    applyBorderScope,
+    applySelectionBorders,
+    selectionBorderScope,
     resolvedBorders,
     transposeBorderStyles,
     changeAxis,
@@ -29,14 +30,8 @@
 
   let { rows = $bindable(), format = $bindable() }: { rows: Cell[][]; format: Format } = $props();
   let active = $state<Position>({ r: 0, c: 0 });
-  let borderScope = $state<BorderScope>('table');
+  let selectionMode = $state<BorderScope>('cell');
   let borderChoice = $state<Format['borders']>('grid');
-  const borderScopes: { value: BorderScope; label: string; highlight: string }[] = [
-    { value: 'cell', label: 'Cellules', highlight: 'M10 10h8v8h-8z' },
-    { value: 'row', label: 'Lignes', highlight: 'M2 10h24v8H2z' },
-    { value: 'column', label: 'Colonnes', highlight: 'M10 2h8v24h-8z' },
-    { value: 'table', label: 'Tableau', highlight: 'M2 2h24v24H2z' },
-  ];
   const borderPresets: { value: Format['borders']; label: string }[] = [
     { value: 'none', label: 'Aucune' },
     { value: 'rows', label: 'Horizontales' },
@@ -51,27 +46,34 @@
   function positionBorders() {
     if (!borderTrigger) return;
     const trigger = borderTrigger.getBoundingClientRect();
-    const width = Math.min(292, Math.max(80, window.innerWidth - 16));
+    const width = Math.min(
+      borderScope === 'table' ? 350 : 290,
+      Math.max(80, window.innerWidth - 16),
+    );
     const below = window.innerHeight - trigger.bottom - 12;
     const top = trigger.top - 12;
     const above = below < 320 && top > below;
     pickerPosition = {
-      left: Math.max(8, Math.min(trigger.left, window.innerWidth - width - 8)),
+      left: Math.max(
+        8,
+        Math.min(borderPicker.getBoundingClientRect().left, window.innerWidth - width - 8),
+      ),
       top: above ? window.innerHeight - trigger.top + 4 : trigger.bottom + 4,
       width,
       maxHeight: Math.max(80, above ? top : below),
       above,
     };
   }
-  const scopeLabel = $derived(borderScopes.find((item) => item.value === borderScope)?.label ?? '');
   async function toggleBorders() {
     borderOpen = !borderOpen;
     if (borderOpen) {
       positionBorders();
       await tick();
-      borderPicker
-        ?.querySelector<HTMLButtonElement>('.border-scope-tiles [aria-pressed="true"]')
-        ?.focus();
+      const choice =
+        borderPicker?.querySelector<HTMLButtonElement>(
+          '.border-style-tiles [aria-pressed="true"]',
+        ) ?? borderPicker?.querySelector<HTMLButtonElement>('.border-style-tiles button');
+      choice?.focus();
     }
   }
   function closeBorders(restoreFocus = false) {
@@ -93,19 +95,8 @@
     closeBorders(true);
   }
   let visualBorders = $derived(resolvedBorders(rows, format));
-  const chosenBorder = $derived(
-    borderScope === 'table' ? format.borders : borderChoice === 'booktabs' ? 'rows' : borderChoice,
-  );
   function applyBorder(style: Format['borders']) {
-    borderChoice = style;
-    const target =
-      borderScope === 'row' || borderScope === 'column'
-        ? range(
-            { r: Math.min(rows.length - 1, anchor.r), c: Math.min(width - 1, anchor.c) },
-            { r: Math.min(rows.length - 1, active.r), c: Math.min(width - 1, active.c) },
-          )
-        : selected;
-    update((draft) => applyBorderScope(draft, target, borderScope, style));
+    if (update((draft) => applySelectionBorders(draft, selected, style))) borderChoice = style;
   }
   function markSegments(r: number, c: number, cell: Cell) {
     const h = cell.rowspan ?? 1,
@@ -146,6 +137,14 @@
       ),
     ),
   );
+  const borderScope = $derived(selectionBorderScope(rows, selected));
+  const scopeLabel = $derived(
+    { cell: 'cellules', row: 'lignes', column: 'colonnes', table: 'tableau' }[borderScope],
+  );
+  const styleLabel = $derived(
+    borderPresets.find((item) => item.value === borderChoice)?.label ?? '',
+  );
+  const canApply = $derived(borderChoice !== 'booktabs' || borderScope === 'table');
   let cell = $derived(rows[active.r]?.[active.c]);
   let includesMerged = $derived.by(() =>
     rows.some((row, r) =>
@@ -182,6 +181,7 @@
     const target = ownerMap(rows)[r]?.[c] ?? { r, c };
     active = { ...target };
     anchor = { ...target };
+    selectionMode = 'cell';
   }
   function restore(snapshot: TableState) {
     const next = copyTable(snapshot.rows, snapshot.format);
@@ -242,7 +242,8 @@
     const target = owners[r]?.[c];
     if (!target) return;
     active = { ...target };
-    if (!extend) anchor = { ...target };
+    if (!extend || selectionMode !== 'cell') anchor = { ...target };
+    selectionMode = 'cell';
     resetTransient();
   }
   function focusCell() {
@@ -278,20 +279,20 @@
   function focused(r: number, c: number) {
     if (!dragging && (active.r !== r || active.c !== c)) select(r, c);
   }
-  function selectRow(r: number) {
-    borderScope = 'row';
-    anchor = { r, c: 0 };
+  function selectRow(r: number, extend = false) {
+    if (!extend || selectionMode !== 'row') anchor = { r, c: 0 };
+    selectionMode = 'row';
     active = { r, c: width - 1 };
     resetTransient();
   }
-  function selectColumn(c: number) {
-    borderScope = 'column';
-    anchor = { r: 0, c };
+  function selectColumn(c: number, extend = false) {
+    if (!extend || selectionMode !== 'column') anchor = { r: 0, c };
+    selectionMode = 'column';
     active = { r: rows.length - 1, c };
     resetTransient();
   }
   function selectAll() {
-    borderScope = 'table';
+    selectionMode = 'table';
     anchor = { r: 0, c: 0 };
     active = { r: rows.length - 1, c: width - 1 };
     resetTransient();
@@ -447,6 +448,7 @@
     }
     const start = { r: selected.top, c: selected.left };
     if (update((draft) => pasteCells(draft.rows, start, block))) {
+      selectionMode = 'cell';
       active = start;
       anchor = { r: start.r + block.length - 1, c: start.c + (block[0]?.length ?? 0) - 1 };
     }
@@ -461,6 +463,7 @@
       const block = parseDelimited(await file.text(), /\.tsv$/i.test(file.name) ? '\t' : undefined);
       const start = { r: selected.top, c: selected.left };
       if (update((draft) => pasteCells(draft.rows, start, block))) {
+        selectionMode = 'cell';
         active = start;
         anchor = { r: start.r + block.length - 1, c: start.c + (block[0]?.length ?? 0) - 1 };
         message = block.length + ' lignes importées.';
@@ -474,6 +477,7 @@
       const block = parseDelimited(await navigator.clipboard.readText());
       const start = { r: selected.top, c: selected.left };
       if (update((draft) => pasteCells(draft.rows, start, block))) {
+        selectionMode = 'cell';
         active = start;
         anchor = { r: start.r + block.length - 1, c: start.c + (block[0]?.length ?? 0) - 1 };
       }
@@ -548,6 +552,7 @@
   }
   function performMerge(rect: Range, combine: boolean) {
     if (update((draft) => mergeCells(draft.rows, rect, combine))) {
+      selectionMode = 'cell';
       active = { r: rect.top, c: rect.left };
       anchor = { ...active };
     }
@@ -705,14 +710,29 @@
     </div>
     <div class="button-group border-picker" bind:this={borderPicker}>
       <button
+        class="border-primary"
+        title={canApply
+          ? 'Bordures : ' + styleLabel + ' · ' + scopeLabel
+          : 'Booktabs nécessite le tableau entier'}
+        aria-label={'Bordures : ' + styleLabel}
+        disabled={!canApply}
+        onclick={() => {
+          applyBorder(borderChoice);
+          closeBorders();
+        }}
+      >
+        {@render borderSample(borderChoice, 18)}
+        Bordures
+      </button>
+      <button
+        class="border-dropdown"
         bind:this={borderTrigger}
-        title={'Bordures · ' + scopeLabel}
+        title="Choisir le style de bordure"
         aria-expanded={borderOpen}
-        aria-label="Bordures"
+        aria-label="Choisir le style de bordure"
         onclick={toggleBorders}
       >
-        {@render borderSample(chosenBorder, 18)}
-        Bordures <span aria-hidden="true">▾</span>
+        <span aria-hidden="true">▾</span>
       </button>
       {#if borderOpen}
         <div
@@ -725,56 +745,30 @@
           style:width={pickerPosition.width + 'px'}
           style:max-height={pickerPosition.maxHeight + 'px'}
         >
-          <span class="picker-label">Portée</span>
-          <div class="border-scope-tiles" role="group" aria-label="Portée">
-            {#each borderScopes as scope (scope.value)}
-              <button
-                class="border-tile"
-                aria-label={'Portée : ' + scope.label}
-                aria-pressed={borderScope === scope.value}
-                title={scope.label}
-                onclick={() => (borderScope = scope.value)}
-              >
-                <svg aria-hidden="true" viewBox="0 0 28 28" width="28" height="28">
-                  <path d={scope.highlight} fill="var(--accent)" opacity=".35" />
-                  <path
-                    d="M2 2H26V26H2Z M2 10H26 M2 18H26 M10 2V26 M18 2V26"
-                    stroke="currentColor"
-                    stroke-width="1.2"
-                    fill="none"
-                  />
-                </svg>
-                <span>{scope.label}</span>
-              </button>
-            {/each}
-          </div>
-          <span class="picker-label">Bordures</span>
           <div class="border-style-tiles" role="group" aria-label="Préréglages des bordures">
             {#each borderPresets.filter((item) => item.value !== 'booktabs' || borderScope === 'table') as preset (preset.value)}
               <button
                 class="border-tile"
                 title={preset.label}
                 aria-label={preset.label}
-                aria-pressed={chosenBorder === preset.value}
+                aria-pressed={borderChoice === preset.value}
                 onclick={() => chooseBorder(preset.value)}
               >
                 {@render borderSample(preset.value, 30)}
-                <span>{preset.value === 'booktabs' ? 'Booktabs' : preset.label}</span>
+                <span>
+                  {preset.value === 'booktabs'
+                    ? 'Booktabs'
+                    : preset.value === 'rows'
+                      ? 'Horizontal'
+                      : preset.value === 'columns'
+                        ? 'Vertical'
+                        : preset.label}
+                </span>
               </button>
             {/each}
           </div>
         </div>
       {/if}
-      <button
-        aria-label="Appliquer les bordures"
-        title={'Appliquer les bordures · ' + scopeLabel}
-        onclick={() => {
-          applyBorder(chosenBorder);
-          closeBorders();
-        }}
-      >
-        Appliquer
-      </button>
     </div>
   </div>
 
@@ -804,8 +798,8 @@
             )}{selected.bottom + 1}{/if}
         </span>
         <small>
-          {selectedCount} cellule{selectedCount > 1 ? 's' : ''} · Maj+flèches : sélectionner · Alt+Entrée
-          : nouvelle ligne
+          {selectedCount} cellule{selectedCount > 1 ? 's' : ''} · {scopeLabel} · Maj+clic : sélectionner
+          · Alt+Entrée : nouvelle ligne
         </small>
       </div>
       <div class="grid" bind:this={wrapper}>
@@ -824,7 +818,7 @@
                 <th class:active={j >= selected.left && j <= selected.right}>
                   <button
                     aria-label={'Sélectionner colonne ' + (j + 1)}
-                    onclick={() => selectColumn(j)}
+                    onclick={(event) => selectColumn(j, event.shiftKey)}
                   >
                     {columnName(j)}
                   </button>
@@ -836,7 +830,10 @@
             {#each rows as row, i (i)}
               <tr>
                 <th scope="row" class:active={i >= selected.top && i <= selected.bottom}>
-                  <button aria-label={'Sélectionner ligne ' + (i + 1)} onclick={() => selectRow(i)}>
+                  <button
+                    aria-label={'Sélectionner ligne ' + (i + 1)}
+                    onclick={(event) => selectRow(i, event.shiftKey)}
+                  >
                     {i + 1}
                   </button>
                 </th>
@@ -1060,21 +1057,26 @@
     border-radius: 8px;
     box-shadow: 0 8px 18px #0006;
   }
-  .picker-label {
-    font-size: 11px;
-    color: var(--muted);
-    font-weight: 600;
+  .border-picker {
+    gap: 0;
+    flex-wrap: nowrap;
   }
-  .border-scope-tiles,
+  .border-picker .border-primary {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .border-picker .border-dropdown {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left: 0;
+    padding-inline: 7px;
+  }
   .border-style-tiles {
     display: grid;
     gap: 5px;
   }
-  .border-scope-tiles {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
   .border-style-tiles {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(60px, 100%), 1fr));
   }
   .border-popover .border-tile {
     display: flex;
