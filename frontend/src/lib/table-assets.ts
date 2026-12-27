@@ -585,9 +585,10 @@ export function table(
   name: string,
   text: string | Cell[][],
   settings = defaults(),
-  compatibility: boolean | 'compact-v21' = false,
+  compatibility: boolean | 'compact-v21' | 'compact-v22' = false,
 ) {
   const legacyScoped = compatibility === true;
+  const modern = compatibility === false;
   const rows: Cell[][] =
     typeof text === 'string'
       ? parseDelimited(text.trim(), ';').map((row) =>
@@ -599,7 +600,24 @@ export function table(
   const format = validateFormat(settings, width);
   const owners = ownerMap(rows);
   const hasOverrides = rows.some((row) => row.some((cell) => cell.border !== undefined));
-  const edges = hasOverrides ? resolvedBorders(rows, format) : null;
+  // Explicit geometry under a uniform vertical style still needs exact edge
+  // ownership: a normal cell already draws its right border, so a following
+  // multicolumn must not silently duplicate it.
+  const hasGeometry = rows.some((row, i) =>
+    row.some(
+      (cell, j) =>
+        span(cell.rowspan) > 1 ||
+        span(cell.colspan) > 1 ||
+        (cell.align !== undefined && cell.align !== (format.align[j] ?? 'l')) ||
+        owners[i]?.[j]?.r !== i ||
+        owners[i]?.[j]?.c !== j,
+    ),
+  );
+  const edges =
+    hasOverrides ||
+    (modern && hasGeometry && (format.borders === 'grid' || format.borders === 'columns'))
+      ? resolvedBorders(rows, format)
+      : null;
   // Old models may encode a whole-table action as individual cell overrides.
   // Compare actual visible edges (including merged cells and the header rule)
   // to ordinary styles, without changing the saved model or override revisions.
@@ -618,7 +636,7 @@ export function table(
     // style and layout first, including tabular* without a single mbox.
     if (compatibility !== 'compact-v21' && sameEdges(resolvedBorders(plain, format), edges)) {
       scoped = false;
-    } else if (!(format.width === 'linewidth' && !format.wrap)) {
+    } else if (modern || !(format.width === 'linewidth' && !format.wrap)) {
       // A genuinely different legacy fixed-width layout retains equal-width
       // p columns instead of changing to tabular* elastic spacing.
       for (const style of ['none', 'rows', 'columns', 'grid'] as const) {
@@ -631,12 +649,13 @@ export function table(
       }
     }
   }
+  if (modern && hasGeometry && edges?.vertical.some((line) => line.some(Boolean))) scoped = true;
   const grid = renderStyle === 'grid';
   const verticalOnly = renderStyle === 'columns';
   const booktabs = renderStyle === 'booktabs';
   const wrap = !!format.wrap;
   const wide = wrap || format.width === 'linewidth';
-  const scopedWide = scoped && wide;
+
   const caption = (format.caption ?? '').trim();
   const label = (format.label ?? '').trim();
   if (label && !/^[a-zA-Z0-9_:./-]+$/.test(label))
@@ -644,11 +663,6 @@ export function table(
   if (label && !caption)
     throw Error('Ajoutez une légende pour que l’étiquette référence un numéro de tableau.');
   const packages = new Set<string>();
-  if (wrap || scopedWide) {
-    packages.add('array');
-    if (!scoped) packages.add('tabularx');
-  }
-  if (booktabs && !scoped) packages.add('booktabs');
   const alignAt = (j: number) => format.align[j] ?? 'l';
   const column = (alignment: Align, size: string) =>
     '>{' + alignCommand[alignment] + '\\arraybackslash}' + size;
@@ -677,11 +691,64 @@ export function table(
       );
     }),
   );
+  const spanGeometry = rows.map((row, i) =>
+    row.some((cell, j) => {
+      const p = present(owners[i]?.[j]);
+      return p.r !== i || p.c !== j || span(cell.rowspan) > 1 || span(cell.colspan) > 1;
+    }),
+  );
+  // A plain horizontal exception, or a single isolated bordered cell, can keep
+  // the ordinary stretchable tabular*. More complex vertical patterns require
+  // fixed column geometry: stretch glue can separate a shared rule from cline.
+  const verticalCount = edges?.vertical.flat().filter(Boolean).length ?? 0;
+  const isolated =
+    edges?.vertical.some((line) => line.some((v, j) => v && line[j + 1])) && verticalCount === 2;
+  const singleBox =
+    modern &&
+    scoped &&
+    !explicitGeometry.some(Boolean) &&
+    isolated &&
+    (edges?.horizontal.every((line, i) =>
+      line.every(
+        (v, j) =>
+          !v ||
+          (!!edges.vertical[i]?.[j] && !!edges.vertical[i]?.[j + 1]) ||
+          (!!edges.vertical[i - 1]?.[j] && !!edges.vertical[i - 1]?.[j + 1]),
+      ),
+    ) ??
+      false);
+  const simpleWide =
+    modern &&
+    scoped &&
+    wide &&
+    !wrap &&
+    !spanGeometry.some(Boolean) &&
+    (verticalCount === 0 || singleBox);
+  const elasticWrap =
+    modern && scoped && wrap && rows.every((row) => row.every((cell) => span(cell.colspan) === 1));
+  const scopedWide = scoped && wide && !simpleWide && !elasticWrap;
+  if (wrap || scopedWide) {
+    packages.add('array');
+    if (!scoped || elasticWrap) packages.add('tabularx');
+  }
+  if (booktabs && !scoped) packages.add('booktabs');
+
+  // For a genuinely mixed full-width table, compute the shared width once.
+  // array's W columns are nonwrapping (and report overfull content), eliminating a box around every value.
+  const fixedCompact = modern && scopedWide;
+  const fixedSize = '\\LatexStudioCellWidth';
+  const fixedColumn = (a: Align, n: number) => {
+    const length =
+      n === 1
+        ? fixedSize
+        : '\\dimexpr' + fixedSize + '*' + n + '+' + 2 * (n - 1) + '\\tabcolsep\\relax';
+    return wrap ? column(a, 'p{' + length + '}') : 'W{' + a + '}{' + length + '}';
+  };
   let preambleEdges = Array<boolean>(width + 1).fill(baseVertical);
-  if (scoped && edges && !legacyScoped) {
+  if (scoped && edges && !legacyScoped && !singleBox) {
     const patterns = new Map<string, { edges: boolean[]; count: number }>();
     for (let i = 0; i < rows.length; i++) {
-      if (explicitGeometry[i]) continue;
+      if (modern ? spanGeometry[i] : explicitGeometry[i]) continue;
       const line = present(edges.vertical[i]);
       const key = line.map(Number).join('');
       const existing = patterns.get(key);
@@ -700,16 +767,105 @@ export function table(
     (legacyScoped ||
       explicitGeometry[i] ||
       present(edges?.vertical[i]).some((visible, j) => visible !== preambleEdges[j]));
-  const cols = Array.from(
+  // Each ordinary cell owns its right-hand preamble rule. Overrides own
+  // whichever of their two edges cannot be provided by an ordinary neighbor.
+  // Never emit two rules on the same shared boundary.
+  const localSpecs = rows.map((row, i) => {
+    if (!modern || !scoped || !edges) return null;
+    const visible = present(edges.vertical[i]);
+    const cells: { j: number; end: number; a: Align; explicit: boolean }[] = [];
+    for (let j = 0; j < width;) {
+      const owner = present(owners[i]?.[j]);
+      const cell = at(rows, owner.r, owner.c);
+      const n = span(cell.colspan);
+      const a = cell.align ?? alignAt(j);
+      cells.push({ j, end: j + n, a, explicit: n > 1 || a !== alignAt(j) });
+      j += n;
+    }
+    // Only boundaries between logical cells matter, not the interior of spans.
+    const boundaries = [0, ...cells.map((c) => c.end)];
+    for (let k = 0; k < boundaries.length; k++) {
+      const j = present(boundaries[k]);
+      if (preambleEdges[j] && !visible[j]) present(cells[Math.max(0, k - 1)]).explicit = true;
+    }
+    if (singleBox)
+      for (const cell of cells) if (visible[cell.j] && visible[cell.end]) cell.explicit = true;
+    for (let k = 0; k < boundaries.length; k++) {
+      const j = present(boundaries[k]);
+      if (!visible[j] || preambleEdges[j]) continue;
+      if (cells[k - 1]?.explicit || cells[k]?.explicit) continue;
+      const next = boundaries[k + 1];
+      if (next !== undefined && visible[next] && !preambleEdges[next])
+        present(cells[k]).explicit = true;
+      else present(cells[Math.max(0, k - 1)]).explicit = true;
+    }
+    const specs = row.map((): string | null => null);
+    cells.forEach((cell, k) => {
+      if (!cell.explicit) return;
+      const left =
+        !!visible[cell.j] && (k === 0 || (!cells[k - 1]?.explicit && !preambleEdges[cell.j]));
+      const right = !!visible[cell.end];
+      const spec = fixedCompact
+        ? fixedColumn(cell.a, cell.end - cell.j)
+        : elasticWrap
+          ? column(cell.a, 'X')
+          : cell.a;
+      specs[cell.j] = (left ? '|' : '') + spec + (right ? '|' : '');
+    });
+    return specs;
+  });
+  // TeX reserves the maximum rule width at each aligned column. For a
+  // fixed-width layout, account for the actual owning specs (including spans)
+  // rather than deducting one rule for every possible table boundary.
+  let ruleSlots = width + 1;
+  if (fixedCompact) {
+    const intervals = Array.from({ length: width }, () => new Map<number, number>());
+    for (let i = 0; i < rows.length; i++)
+      for (let j = 0; j < width;) {
+        const owner = present(owners[i]?.[j]);
+        const n = span(at(rows, owner.r, owner.c).colspan);
+        const spec = localSpecs[i]?.[j];
+        const count = spec
+          ? Number(spec.startsWith('|')) + Number(spec.endsWith('|'))
+          : Number(j === 0 && preambleEdges[0]) + Number(!!preambleEdges[j + n]);
+        const constraints = present(intervals[j]);
+        constraints.set(j + n, Math.max(constraints.get(j + n) ?? 0, count));
+        j += n;
+      }
+    const prefix = Array<number>(width + 1).fill(0);
+    for (let j = 0; j < width; j++) {
+      const start = present(prefix[j]);
+      prefix[j + 1] = Math.max(present(prefix[j + 1]), start);
+      for (const [end, count] of present(intervals[j]))
+        prefix[end] = Math.max(present(prefix[end]), start + count);
+    }
+    ruleSlots = present(prefix[width]);
+  }
+  const columns = Array.from(
     { length: width },
     (_, j) =>
       (preambleEdges[j] ? '|' : '') +
-      (scopedWide
-        ? column(alignAt(j), 'p{' + scopedWidth(1) + '}')
-        : wrap
-          ? column(alignAt(j), 'X')
-          : alignAt(j)),
-  ).join('');
+      (fixedCompact
+        ? fixedColumn(alignAt(j), 1)
+        : scopedWide
+          ? column(alignAt(j), 'p{' + scopedWidth(1) + '}')
+          : wrap
+            ? column(alignAt(j), 'X')
+            : alignAt(j)),
+  );
+  // Compress runs of the same fixed-width column specification.
+  const cols =
+    fixedCompact || elasticWrap
+      ? columns
+          .reduce((parts: string[], value, j) => {
+            if (j > 0 && columns[j - 1] === value) return parts;
+            let n = 1;
+            while (columns[j + n] === value) n++;
+            parts.push(n > 1 ? '*{' + n + '}{' + value + '}' : value);
+            return parts;
+          }, [])
+          .join('')
+      : columns.join('');
   let spec = cols + (preambleEdges[width] ? '|' : '');
   if (wide && !wrap && !scopedWide) spec = '@{\\extracolsep{\\fill}}' + spec;
   const environment = scopedWide ? 'tabular' : wrap ? 'tabularx' : wide ? 'tabular*' : 'tabular';
@@ -724,7 +880,13 @@ export function table(
 
   const mergedSpec = (a: Align, n: number, i?: number, j?: number) => {
     if (scoped && edges && i !== undefined && j !== undefined) {
-      const cellSpec = scopedWide ? column(a, 'p{' + scopedWidth(n) + '}') : a;
+      const cellSpec = fixedCompact
+        ? fixedColumn(a, n)
+        : scopedWide
+          ? column(a, 'p{' + scopedWidth(n) + '}')
+          : elasticWrap
+            ? column(a, 'X')
+            : a;
       return (
         (edges.vertical[i]?.[j] ? '|' : '') +
         cellSpec +
@@ -777,10 +939,17 @@ export function table(
         value = '\\makecell[' + align + ']{' + value + '}';
       }
     }
-    if (scopedWide && !wrap) value = '\\mbox{' + value + '}';
+    if (scopedWide && !wrap && !fixedCompact) value = '\\mbox{' + value + '}';
     if (span(cell.rowspan) > 1) {
       packages.add('multirow');
       value = '\\multirow{' + span(cell.rowspan) + '}{' + (wrap ? '=' : '*') + '}{' + value + '}';
+    }
+    const local = localSpecs[i];
+    if (local) {
+      const spec = local[j];
+      return spec
+        ? '\\multicolumn{' + span(cell.colspan) + '}{' + spec + '}{' + value + '}'
+        : value;
     }
     if (
       explicitRow(i) ||
@@ -839,7 +1008,10 @@ export function table(
       const anchor = at(rows, p.r, p.c);
       const n = span(anchor.colspan);
       if (i === p.r) values.push(cellTex(anchor, i, j));
-      else
+      else if (localSpecs[i]) {
+        const spec = localSpecs[i]?.[j];
+        values.push(spec ? '\\multicolumn{' + n + '}{' + spec + '}{}' : '');
+      } else
         values.push(
           explicitRow(i) || n > 1
             ? '\\multicolumn{' + n + '}{' + mergedSpec(anchor.align ?? alignAt(j), n, i, j) + '}{}'
@@ -870,7 +1042,20 @@ export function table(
         ),
     ),
   );
-  const tableBody = [beginning, ...texRows, '\\end{' + environment + '}'].join('\n');
+  const rawBody = [beginning, ...texRows, '\\end{' + environment + '}'].join('\n');
+  const tableBody = fixedCompact
+    ? '{\\def' +
+      fixedSize +
+      '{' +
+      '\\dimexpr(\\linewidth-' +
+      ruleSlots +
+      '\\arrayrulewidth)/' +
+      width +
+      '-2\\tabcolsep\\relax' +
+      '}%\n' +
+      rawBody +
+      '%\n}'
+    : rawBody;
   const body =
     stretch > 1
       ? '{\\renewcommand{\\arraystretch}{' + stretch.toFixed(3) + '}%\n' + tableBody + '%\n}'
