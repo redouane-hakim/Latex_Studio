@@ -309,6 +309,37 @@ workshopTest: try {
   assert.notEqual(await code(), beforeNoop);
   await tableWorkshop.getByTitle("Ctrl+Y", { exact: true }).click();
   assert.equal(await code(), beforeNoop);
+  // Local vertical and complete grid styles must touch only the selected cell,
+  // including full text width and a non-default column alignment.
+  await tableWorkshop.getByLabel("2,2", { exact: true }).click();
+  await chooseBorder("Verticales");
+  const localVertical = await code();
+  assert.match(localVertical, /\\begin\{tabular\*\}\{\\linewidth\}/);
+  assert.match(localVertical, /\\multicolumn\{1\}\{\|r\|\}/);
+  assert.equal((localVertical.match(/\\multicolumn/g) ?? []).length, 1);
+  assert.doesNotMatch(localVertical, /\\dimexpr|\\mbox|\\cline/);
+  await chooseBorder("Grille");
+  const localGrid = await code();
+  assert.equal((localGrid.match(/\\multicolumn/g) ?? []).length, 1);
+  assert.equal((localGrid.match(/\\cline\{2-2\}/g) ?? []).length, 2);
+  const singleCellResponse = page.waitForResponse(
+    (r) => r.url().endsWith("/api/workshop_preview"),
+    { timeout: 180000 },
+  );
+  await tableWorkshop
+    .getByRole("button", { name: "Compiler l’aperçu", exact: true })
+    .click();
+  const singleCellPdf = await (await singleCellResponse).json();
+  assert.equal(singleCellPdf.success, true, singleCellPdf.log);
+  assert.equal(
+    Buffer.from(singleCellPdf.pdf).subarray(0, 5).toString(),
+    "%PDF-",
+  );
+  await chooseBorder("Aucune");
+  assert.equal(await code(), beforeNoop);
+  console.log(
+    "OK · largeur du texte : une cellule, une seule multicolumn et PDF compilé",
+  );
   await selectEntireTable();
   await chooseBorder("Aucune");
   await widthSelector.selectOption("natural");
@@ -898,6 +929,51 @@ workshopTest: try {
     .click();
   await tableWorkshop.waitFor({ state: "hidden" });
   console.log("OK · ancien tableau #21 compacté sans conflit ni ressaisie");
+  // A *real* local grid from build #22 also migrates, without treating the old
+  // verbose automatically generated source as a manually edited file.
+  const priorGridModel = structuredClone(oldWide.model);
+  delete priorGridModel.rows[0][1].border;
+  priorGridModel.rows[1][1].border = { style: "grid", revision: 1 };
+  const priorColumn =
+    ">{\\raggedright\\arraybackslash}p{\\dimexpr(\\linewidth-3\\arrayrulewidth)/2*1-2\\tabcolsep\\relax}";
+  const priorGridTex = [
+    "\\noindent\\begin{tabular}{" + priorColumn.repeat(2) + "}",
+    "\\mbox{A} & \\mbox{B} \\\\",
+    "\\cline{2-2}",
+    "\\multicolumn{1}{" +
+      priorColumn +
+      "}{\\mbox{C}} & \\multicolumn{1}{|" +
+      priorColumn +
+      "|}{\\mbox{D}} \\\\",
+    "\\cline{2-2}",
+    "\\end{tabular}",
+  ].join("\n");
+  await writeFile(wideModelPath, JSON.stringify(priorGridModel, null, 2));
+  await writeFile(wideTexPath, priorGridTex);
+  await tree
+    .getByRole("button", {
+      name: "Tableau/tableau-copie.tab.json",
+      exact: true,
+    })
+    .click();
+  await tableWorkshop.waitFor();
+  const migratedGrid = await code();
+  assert.match(migratedGrid, /\\begin\{tabular\*\}/);
+  assert.match(migratedGrid, /\\multicolumn\{1\}\{\|l\|\}\{D\}/);
+  assert.doesNotMatch(migratedGrid, /\\dimexpr|\\mbox/);
+  await tableWorkshop
+    .getByRole("button", { name: "Enregistrer", exact: true })
+    .click();
+  await tableWorkshop
+    .getByText(/Enregistré : Tableau\/tableau-copie.tex/)
+    .waitFor();
+  assert.equal(await readFile(wideTexPath, "utf8"), migratedGrid);
+  await tableWorkshop
+    .getByRole("button", { name: "Fermer l’atelier", exact: true })
+    .click();
+  await tableWorkshop.waitFor({ state: "hidden" });
+  console.log("OK · tableau #22 avec bordure locale migré sans conflit");
+
   await tree
     .getByRole("button", { name: "TikZ/schema.tikz.json", exact: true })
     .click();

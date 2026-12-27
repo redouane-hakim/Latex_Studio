@@ -273,9 +273,7 @@ describe('bordures ciblées et priorité chronologique', () => {
     ]);
     const out = table('mixed', s.rows, s.format);
     expect(out.model.version).toBe(2);
-    expect(out.tex).toContain(
-      '\\multicolumn{1}{|l}{A} & \\multicolumn{1}{|l}{B} & \\multicolumn{1}{|l|}{C}',
-    );
+    expect(out.tex).toContain('\\multicolumn{1}{|l|}{A} & B & \\multicolumn{1}{|l|}{C}');
     expect(out.tex).toContain('D & E & F');
     expect(out.tex).not.toContain('\\multicolumn{1}{l}{D}');
     expect(table('mixed', s.rows, s.format, true).tex).toContain(
@@ -394,16 +392,16 @@ describe('bordures ciblées et priorité chronologique', () => {
     expect(table('publication', s.rows, s.format).tex).toBe(before.tex);
     expect(s.rows.flat().every((item) => !item.border)).toBe(true);
   });
-  it('préserve les colonnes de largeur égale des anciens tableaux larges sans wrap', () => {
+  it('normalise un quadrillage uniforme en tabular* tout en reconnaissant un ancien fichier #22', () => {
     const s = sample();
     s.format.width = 'linewidth';
     applyBorderScope(s, range({ r: 0, c: 0 }, { r: 2, c: 2 }), 'cell', 'grid');
+    const old = table('wide', s.rows, s.format, 'compact-v22');
+    expect(old.tex).toContain('\\mbox{A} & \\mbox{B} & \\mbox{C}');
     const out = table('wide', s.rows, s.format);
-    expect(out.model.environment).toBe('tabular');
-    expect(out.tex).toContain('\\dimexpr');
-    expect(out.tex).toContain('\\mbox{A} & \\mbox{B} & \\mbox{C}');
-    expect(out.tex).not.toContain('\\multicolumn');
-    expect(out.tex).not.toContain('\\begin{tabular*}');
+    expect(out.model.environment).toBe('tabular*');
+    expect(out.tex).not.toMatch(/\\dimexpr|\\mbox|\\multicolumn/);
+    expect(out.tex).toContain('A & B & C');
   });
   it('enlève les bordures du préambule global par les exceptions de ligne', () => {
     const s = sample();
@@ -486,14 +484,16 @@ describe('bordures ciblées et priorité chronologique', () => {
     expect(s.rows[1]?.[1]?.border).toBeUndefined();
     expect(resolvedBorders(s.rows, s.format).horizontal[1]?.[0]).toBe(false);
   });
-  it('génère des cline partielles et des colonnes p de largeur bornée avec wrap', () => {
+  it('génère des cline partielles sans calcul de largeur répété avec wrap', () => {
     const s = sample();
     s.format.wrap = true;
     applyBorderScope(s, cell(0, 1), 'column', 'rows');
     const out = table('wrapped', s.rows, s.format);
     expect(out.tex).toContain('\\cline{2-2}');
-    expect(out.tex).toContain('\\dimexpr');
+    expect(out.tex).not.toContain('\\dimexpr');
+    expect(out.model.environment).toBe('tabularx');
     expect(out.packages).toContain('array');
+    expect(out.packages).toContain('tabularx');
     expect(loadTable(out.model).rows).toEqual(s.rows);
   });
   it('inverse horizontales/verticales à la transposition et refuse une révision invalide', () => {

@@ -943,6 +943,7 @@
     setWorkshop(isTable ? 'table' : 'draw');
     let baseline: string | null = null;
     let compactBaseline: string | null = null;
+    let previousBaseline: string | null = null;
     try {
       if (model.version === 1) {
         if (isTable)
@@ -982,6 +983,7 @@
       } else if (isTable) {
         baseline = table(asset, rows, format, true).tex;
         compactBaseline = table(asset, rows, format, 'compact-v21').tex;
+        previousBaseline = table(asset, rows, format, 'compact-v22').tex;
       } else baseline = generate().tex;
     } catch {
       /* Unknown legacy extras require Save As, never overwrite. */
@@ -990,7 +992,11 @@
       a !== null && b !== null && a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
     const result = generate();
     const conflict =
-      tex !== null && !same(tex, baseline) && !same(tex, compactBaseline) && !same(tex, result.tex);
+      tex !== null &&
+      !same(tex, baseline) &&
+      !same(tex, compactBaseline) &&
+      !same(tex, previousBaseline) &&
+      !same(tex, result.tex);
     edited = { base, json, tex, model, conflict };
     savedSignature = signature(result);
     if (conflict)
