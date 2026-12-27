@@ -329,6 +329,71 @@ describe('bordures ciblées et priorité chronologique', () => {
     expect(wrapped.packages).toContain('tabularx');
     expect(wrapped.tex).not.toContain('\\multicolumn');
   });
+  it('ne change ni le modèle ni le LaTeX pour une bordure déjà absente (toutes largeurs)', () => {
+    for (const layout of [
+      { width: 'natural' as const },
+      { width: 'linewidth' as const },
+      { width: 'linewidth' as const, wrap: true },
+    ]) {
+      const s = sample();
+      Object.assign(s.format, layout);
+      const before = copyTable(s.rows, s.format);
+      const tex = table('plain', s.rows, s.format).tex;
+      applySelectionBorders(s, range({ r: 0, c: 1 }, { r: 2, c: 1 }), 'none');
+      applySelectionBorders(s, range({ r: 1, c: 0 }, { r: 1, c: 2 }), 'none');
+      applySelectionBorders(s, cell(0, 0), 'none');
+      expect(s).toEqual(before);
+      expect(table('plain', s.rows, s.format).tex).toBe(tex);
+    }
+  });
+  it('rétablit tabular* pour les anciennes exceptions sans effet créées en #21', () => {
+    const s = sample();
+    s.format.width = 'linewidth';
+    const original = table('wide', s.rows, s.format).tex;
+    // Fixture from the former model format: local none on an already plain column.
+    for (const row of s.rows) {
+      const target = row[1];
+      if (!target) throw Error('Cellule de test absente.');
+      target.border = { style: 'none', revision: 1 };
+    }
+    const previous = table('wide', s.rows, s.format, 'compact-v21');
+    expect(previous.tex).toContain('\\begin{tabular}');
+    expect(previous.tex).toContain('\\dimexpr');
+    expect(previous.tex).toContain('\\mbox{A}');
+    const generated = table('wide', s.rows, s.format);
+    expect(generated.tex).toBe(original);
+    expect(generated.tex).toContain('\\begin{tabular*}{\\linewidth}');
+    expect(generated.tex).not.toContain('\\dimexpr');
+    expect(generated.tex).not.toContain('\\mbox');
+    expect(generated.packages).toEqual([]);
+    expect(loadTable(generated.model).rows).toEqual(s.rows);
+  });
+  it('ne modifie pas les révisions en répétant le même style, mais garde les vraies exceptions', () => {
+    const s = sample();
+    s.format.width = 'linewidth';
+    const column = range({ r: 0, c: 1 }, { r: 2, c: 1 });
+    const plain = table('wide', s.rows, s.format).tex;
+    applySelectionBorders(s, column, 'grid');
+    const mixed = copyTable(s.rows, s.format);
+    const marked = table('wide', s.rows, s.format).tex;
+    expect(marked).not.toBe(plain);
+    applySelectionBorders(s, column, 'grid');
+    expect(s).toEqual(mixed);
+    expect(table('wide', s.rows, s.format).tex).toBe(marked);
+    applySelectionBorders(s, column, 'none');
+    expect(table('wide', s.rows, s.format).tex).toBe(plain);
+    const restored = copyTable(s.rows, s.format);
+    applySelectionBorders(s, column, 'none');
+    expect(s).toEqual(restored);
+  });
+  it('conserve Booktabs après une opération locale sans effet graphique', () => {
+    const s = sample();
+    s.format.borders = 'booktabs';
+    const before = table('publication', s.rows, s.format);
+    applySelectionBorders(s, cell(1, 1), 'none');
+    expect(table('publication', s.rows, s.format).tex).toBe(before.tex);
+    expect(s.rows.flat().every((item) => !item.border)).toBe(true);
+  });
   it('préserve les colonnes de largeur égale des anciens tableaux larges sans wrap', () => {
     const s = sample();
     s.format.width = 'linewidth';
