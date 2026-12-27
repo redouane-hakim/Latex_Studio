@@ -33,3 +33,47 @@ affiché, éditable en texte, mais **jamais réécrit** par une régénération.
   "styles": { "every node": "font=\\small" }
 }
 ```
+
+## Atelier TikZ P0 — format Studio v2
+
+Le modèle graphique réellement utilisé dans le Studio v1 (rectangles/cercles avec
+`x`, `y`, `text`, et flèches `from`/`to` numériques) reste lisible. Les constructions
+externes de l'ancien schéma théorique que l'atelier ne comprend pas sont refusées
+sans réécriture. Le fichier généré par le Studio a l'extension `.tex`.
+
+La version 2 (`schemas/tikz.v2.schema.json`) ajoute les types `diamond` et `text`,
+les dimensions indépendantes, propriétés de formes et styles de connecteurs.
+Les coordonnées et dimensions internes sont en unités logiques (40 unités = 1 cm),
+avec l'axe vertical du canevas opposé à celui de TikZ. Les liens utilisent les
+indices des formes dans l'ordre enregistré, et sont remappés lors d'une suppression.
+`fromAnchor` et `toAnchor` valent `auto`, `north`, `east`, `south` ou `west`.
+Les couleurs sont des chaînes `#RRGGBB` ; `fill: "none"` désactive le remplissage.
+Le champ `libraries` indique les bibliothèques TikZ nécessaires en plus de `packages`.
+
+Un modèle créé par le Studio comporte des `elements` de type forme, suivis des
+connecteurs `arrow`, et peut contenir les mêmes connexions dans `stroke.links`
+pour les styles et l'édition. Le chargement vérifie leur cohérence, les indices,
+les dimensions et les valeurs des styles. Les champs inconnus au niveau racine
+sont préservés. Le code `.tex` modifié à la main doit être conservé : utilisez
+**Enregistrer sous** pour générer une copie au lieu de l'écraser.
+
+Exemple minimal v2 :
+
+```json
+{
+  "version": 2,
+  "name": "protocole",
+  "library": "tikz",
+  "packages": ["tikz"],
+  "libraries": ["shapes.geometric"],
+  "arrows": true,
+  "elements": [
+    {"type":"rect","x":40,"y":80,"width":96,"height":44,"text":"Collecte","rounded":true},
+    {"type":"diamond","x":200,"y":80,"width":80,"height":64,"text":"Valide ?"},
+    {"type":"arrow","from":0,"to":1,"fromAnchor":"east","toAnchor":"west","direction":"->","lineStyle":"dashed","label":"Vérifier"}
+  ]
+}
+```
+
+Le P0 utilise des liens droits et des libellés littéraux ; il n'interprète pas le
+TikZ arbitraire, les macros ou les bibliothèques spécialisées de dessin.
