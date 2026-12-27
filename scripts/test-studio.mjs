@@ -73,6 +73,57 @@ workshopTest: try {
   if (process.env.LATEXED_SCREENSHOT)
     await page.screenshot({ path: process.env.LATEXED_SCREENSHOT });
   console.log("OK · PDF initial, rendu et téléchargement");
+  const help = page.getByRole("dialog", { name: "Documentation" });
+  await page.getByRole("button", { name: "Aide", exact: true }).click();
+  await help
+    .getByRole("heading", { name: "Écrire et compiler un document" })
+    .waitFor();
+  await help.locator("figure img").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("dialog.help-center[open] figure img")
+        ?.naturalWidth === 1440,
+  );
+  await help.getByRole("button", { name: "Agrandir la capture" }).click();
+  assert.equal(
+    await help
+      .locator(".shot-scroll")
+      .evaluate((el) => el.scrollWidth > el.clientWidth),
+    true,
+  );
+  await help.getByRole("button", { name: "Réduire la capture" }).click();
+
+  await help.getByRole("tab", { name: /Éditeur LaTeX/ }).press("ArrowDown");
+  await help
+    .getByRole("heading", { name: "Construire un tableau scientifique" })
+    .waitFor();
+  await help.getByRole("tab", { name: /TikZ/ }).click();
+  if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
+    await help.locator("figure img").waitFor();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("dialog.help-center[open] figure img")
+          ?.naturalWidth === 1440,
+    );
+    await page.screenshot({
+      path: path.join(
+        process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR,
+        "documentation.png",
+      ),
+    });
+  }
+  await page.setViewportSize({ width: 390, height: 780 });
+  assert.equal(
+    await help.evaluate((el) => el.getBoundingClientRect().width <= innerWidth),
+    true,
+  );
+  await page.setViewportSize({ width: 1440, height: 880 });
+
+  await help
+    .getByRole("heading", { name: "Dessiner et relier des formes" })
+    .waitFor();
+  await help.getByRole("button", { name: "Fermer la documentation" }).click();
+  await help.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Créer un tableau…" }).click();
   const atelier = page.getByRole("dialog");
@@ -155,6 +206,14 @@ workshopTest: try {
     ".table-workshop .sheet",
   );
   await tableWorkshop
+    .getByRole("button", { name: "Aide", exact: true })
+    .click();
+  await help
+    .getByRole("heading", { name: "Construire un tableau scientifique" })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await help.waitFor({ state: "hidden" });
+  await tableWorkshop
     .getByRole("button", { name: "Colonne", exact: true })
     .click();
   const cell = tableWorkshop.getByLabel("2,2", { exact: true });
@@ -188,9 +247,17 @@ workshopTest: try {
   const alignment = tableWorkshop.getByRole("combobox", { name: /Colonne 2/ });
   assert.equal(await alignment.inputValue(), "l");
   await alignment.selectOption("r");
-  await tableWorkshop
-    .getByLabel("Bordures", { exact: true })
-    .selectOption("booktabs");
+  async function chooseBorder(name, scope) {
+    await tableWorkshop
+      .getByRole("button", { name: "Bordures", exact: true })
+      .click();
+    if (scope)
+      await tableWorkshop
+        .getByRole("button", { name: "Portée : " + scope, exact: true })
+        .click();
+    await tableWorkshop.getByRole("button", { name, exact: true }).click();
+  }
+  await chooseBorder("Booktabs · publication", "Tableau");
   await tableWorkshop.getByLabel("En-tête").check();
   await tableWorkshop.getByLabel("1,3", { exact: true }).fill("Unité");
   // Selection and merge must preserve text from the covered cells, with explicit confirmation.
@@ -321,10 +388,12 @@ workshopTest: try {
   });
   await edge.waitFor();
   await edge.click();
-  await tikzWorkshop.getByLabel("Sens", { exact: true }).selectOption("<->");
   await tikzWorkshop
-    .getByLabel("Type de flèche", { exact: true })
-    .selectOption("stealth");
+    .getByRole("button", { name: "Flèche double", exact: true })
+    .click();
+  await tikzWorkshop
+    .getByRole("button", { name: "Pointe Stealth", exact: true })
+    .click();
   await tikzWorkshop
     .getByLabel("Style du trait", { exact: true })
     .selectOption("dashed");
@@ -338,9 +407,28 @@ workshopTest: try {
   console.log(
     "OK · inspecteurs indépendants, code redimensionnable et repliable",
   );
-  const routeType = tikzWorkshop.getByLabel("Type de tracé", { exact: true });
+  const routeType = (name) =>
+    tikzWorkshop.getByRole("button", { name, exact: true });
   const generatedCode = tikzWorkshop.locator(".workshop-drawer pre");
-  await routeType.selectOption("polyline");
+  const beforeHelp = await generatedCode.innerText();
+  await tikzWorkshop.getByRole("button", { name: "Aide", exact: true }).click();
+  await help
+    .getByRole("heading", { name: "Dessiner et relier des formes" })
+    .waitFor();
+  await help.getByRole("button", { name: "Fermer la documentation" }).click();
+  assert.equal(await generatedCode.innerText(), beforeHelp);
+  console.log("OK · documentation contextuelle et retour sans perte");
+  await routeType("Tracé à segments libres").click();
+  assert.equal(
+    await tikzWorkshop.locator("details.route-details").getAttribute("open"),
+    null,
+  );
+  await tikzWorkshop.locator("details.route-details summary").click();
+  assert.notEqual(
+    await tikzWorkshop.locator("details.route-details").getAttribute("open"),
+    null,
+  );
+  await tikzWorkshop.locator("details.route-details summary").click();
   const waypoint = tikzWorkshop.getByRole("button", {
     name: "Point du tracé 1",
     exact: true,
@@ -360,11 +448,11 @@ workshopTest: try {
     pathBefore,
     "Waypoint drag must modify generated TikZ",
   );
-  await routeType.selectOption("orthogonal");
+  await routeType("Tracé coudé à 90°").click();
   await tikzWorkshop
     .getByRole("button", { name: "Déplacer le coude", exact: true })
     .waitFor();
-  await routeType.selectOption("curve");
+  await routeType("Tracé courbe de Bézier").click();
   const curveHandle = tikzWorkshop.getByRole("button", {
     name: "Poignée de courbe 1",
     exact: true,
@@ -422,6 +510,8 @@ workshopTest: try {
   await checkCroppedPreview(tikzWorkshop);
   if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
     await tikzWorkshop.locator("canvas.sheet").first().waitFor();
+    await edge.press("Enter");
+    await routeType("Tracé courbe de Bézier").waitFor();
     await page.screenshot({
       path: path.join(
         process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR,
@@ -464,7 +554,6 @@ workshopTest: try {
     0,
   );
   await tableWorkshop.getByLabel("2,1", { exact: true }).fill("Vérification");
-  const styleChoice = tableWorkshop.getByLabel("Bordures", { exact: true });
   const borderApply = tableWorkshop.getByRole("button", {
     name: "Appliquer les bordures",
     exact: true,
@@ -485,22 +574,22 @@ workshopTest: try {
       .locator("xpath=..")
       .locator(".border-mark.left");
   await rowHeader(2).click();
-  await styleChoice.selectOption("grid");
+  await chooseBorder("Grille");
   await borderApply.click();
   assert.equal(await leftMarks(2, 1).count(), 1);
   await rowHeader(3).click();
-  await styleChoice.selectOption("rows");
+  await chooseBorder("Horizontales");
   assert.equal(await leftMarks(3, 1).count(), 0);
   await colHeader(1).click();
-  await styleChoice.selectOption("none");
+  await chooseBorder("Aucune");
   assert.equal(await leftMarks(2, 1).count(), 0);
   assert.equal(await leftMarks(2, 2).count(), 0); // shared edge removed by the newest column command
   await rowHeader(2).click();
-  await styleChoice.selectOption("grid");
+  await chooseBorder("Grille");
   assert.equal(await leftMarks(2, 1).count(), 1);
   assert.equal(await leftMarks(2, 2).count(), 1); // the newest row command wins back the shared edge
   await colHeader(1).click();
-  await styleChoice.selectOption("none");
+  await chooseBorder("Aucune");
   assert.equal(await leftMarks(2, 1).count(), 0);
   // The native compiler must render the actual mixed scoped rules, not just UI guides.
   const scopedResponse = page.waitForResponse(
@@ -519,12 +608,21 @@ workshopTest: try {
   );
   if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
     await tableWorkshop.locator(".workshop-preview canvas.sheet").waitFor();
+    const picker = tableWorkshop.getByRole("button", {
+      name: "Bordures",
+      exact: true,
+    });
+    await picker.click();
+    await tableWorkshop
+      .getByRole("button", { name: "Grille", exact: true })
+      .waitFor();
     await page.screenshot({
       path: path.join(
         process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR,
         "scoped-table-borders.png",
       ),
     });
+    await picker.click();
   }
   await tableWorkshop
     .getByRole("button", { name: "Enregistrer", exact: true })
@@ -597,10 +695,8 @@ workshopTest: try {
   });
   await persistedEdge.press("Enter");
   assert.equal(
-    await tikzWorkshop
-      .getByLabel("Type de tracé", { exact: true })
-      .inputValue(),
-    "curve",
+    await routeType("Tracé courbe de Bézier").getAttribute("aria-pressed"),
+    "true",
   );
   await tikzWorkshop
     .getByRole("button", { name: "Fermer l’atelier", exact: true })
@@ -891,4 +987,5 @@ Page trois
   await rm(data, { recursive: true, force: true });
 }
 // Validate lexical autocomplete in a fresh, isolated Studio as part of the existing Windows workflow.
+await import("./test-workshop-safety.mjs");
 if (!onlyWorkshops) await import("./test-completion.mjs");

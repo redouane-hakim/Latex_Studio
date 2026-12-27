@@ -82,6 +82,23 @@
     { id: 'text', label: 'Texte', icon: 'M4 5h16M12 5v14M8 19h8', shortcut: 'T' },
     { id: 'connect', label: 'Connecteur', icon: 'M3 12h18m-7-7 7 7-7 7', shortcut: 'L' },
   ];
+  const routeTools: { id: RoutingMode; label: string; icon: string }[] = [
+    { id: 'straight', label: 'Tracé droit', icon: 'M3 18 21 6' },
+    { id: 'polyline', label: 'Tracé à segments libres', icon: 'M3 18 9 6 15 15 21 6' },
+    { id: 'orthogonal', label: 'Tracé coudé à 90°', icon: 'M3 18h9V6h9' },
+    { id: 'curve', label: 'Tracé courbe de Bézier', icon: 'M3 18C21 18 3 6 21 6' },
+  ];
+  const directionTools: { id: Direction; label: string; icon: string }[] = [
+    { id: '-', label: 'Ligne sans flèche', icon: 'M3 12h18' },
+    { id: '->', label: 'Flèche directe', icon: 'M3 12h18m-6-6 6 6-6 6' },
+    { id: '<-', label: 'Flèche inverse', icon: 'M21 12H3m6-6-6 6 6 6' },
+    { id: '<->', label: 'Flèche double', icon: 'M3 12h18m-6-6 6 6-6 6M9 6l-6 6 6 6' },
+  ];
+  const tipTools: { id: ArrowTip; label: string; icon: string }[] = [
+    { id: 'default', label: 'Pointe standard', icon: 'M12 7 21 12 12 17Z' },
+    { id: 'latex', label: 'Pointe Latex', icon: 'M11 5 21 12 11 19 13 12Z' },
+    { id: 'stealth', label: 'Pointe Stealth', icon: 'M9 6 21 12 9 18 14 12Z' },
+  ];
   const anchorNames: Anchor[] = ['auto', 'north', 'east', 'south', 'west'];
   const anchorLabel: Record<Anchor, string> = {
     auto: 'Automatique',
@@ -245,7 +262,7 @@
     );
   }
   function routingMode(mode: RoutingMode) {
-    if (!edge) return;
+    if (!edge || (edge.route?.type ?? 'straight') === mode) return;
     chooseTool('select');
     setRoute(defaultRoute(mode, required(items[edge.from]), required(items[edge.to]), edge));
   }
@@ -778,72 +795,144 @@
         ×
       </button>
     </div>
-    <div class="group">
-      <button
-        aria-label="Aligner à gauche"
-        title="Aligner à gauche"
-        disabled={selected.length < 2}
-        onclick={() => align('left')}
-      >
-        ⇤
-      </button>
-      <button
-        aria-label="Aligner en colonne"
-        title="Aligner en colonne"
-        disabled={selected.length < 2}
-        onclick={() => align('center')}
-      >
-        │
-      </button>
-      <button
-        aria-label="Aligner à droite"
-        title="Aligner à droite"
-        disabled={selected.length < 2}
-        onclick={() => align('right')}
-      >
-        ⇥
-      </button>
-      <button
-        aria-label="Aligner en haut"
-        title="Aligner en haut"
-        disabled={selected.length < 2}
-        onclick={() => align('top')}
-      >
-        ↟
-      </button>
-      <button
-        aria-label="Aligner en ligne"
-        title="Aligner en ligne"
-        disabled={selected.length < 2}
-        onclick={() => align('middle')}
-      >
-        ─
-      </button>
-      <button
-        aria-label="Aligner en bas"
-        title="Aligner en bas"
-        disabled={selected.length < 2}
-        onclick={() => align('bottom')}
-      >
-        ↡
-      </button>
-      <button
-        aria-label="Distribuer horizontalement"
-        title="Distribuer horizontalement"
-        disabled={selected.length < 3}
-        onclick={() => align('distribute-x')}
-      >
-        ↔
-      </button>
-      <button
-        aria-label="Distribuer verticalement"
-        title="Distribuer verticalement"
-        disabled={selected.length < 3}
-        onclick={() => align('distribute-y')}
-      >
-        ↕
-      </button>
-    </div>
+    {#if edge && edgeStyle}
+      <div class="group edge-tools" role="group" aria-label="Type de tracé">
+        {#each routeTools as item (item.id)}
+          <button
+            title={item.label}
+            aria-label={item.label}
+            aria-pressed={(edge.route?.type ?? 'straight') === item.id}
+            onclick={() => routingMode(item.id)}
+          >
+            <svg
+              aria-hidden="true"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d={item.icon} />
+            </svg>
+          </button>
+        {/each}
+      </div>
+      <div class="group edge-tools" role="group" aria-label="Sens de la flèche">
+        {#each directionTools as item (item.id)}
+          <button
+            title={item.label}
+            aria-label={item.label}
+            aria-pressed={edgeStyle.direction === item.id}
+            onclick={() => updateEdge({ direction: item.id })}
+          >
+            <svg
+              aria-hidden="true"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d={item.icon} />
+            </svg>
+          </button>
+        {/each}
+      </div>
+      <div class="group edge-tools" role="group" aria-label="Type de flèche">
+        {#each tipTools as item (item.id)}
+          <button
+            title={item.label}
+            aria-label={item.label}
+            aria-pressed={edgeStyle.tip === item.id}
+            onclick={() => updateEdge({ tip: item.id })}
+          >
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M3 12h12"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+              <path d={item.icon} />
+            </svg>
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <div class="group">
+        <button
+          aria-label="Aligner à gauche"
+          title="Aligner à gauche"
+          disabled={selected.length < 2}
+          onclick={() => align('left')}
+        >
+          ⇤
+        </button>
+        <button
+          aria-label="Aligner en colonne"
+          title="Aligner en colonne"
+          disabled={selected.length < 2}
+          onclick={() => align('center')}
+        >
+          │
+        </button>
+        <button
+          aria-label="Aligner à droite"
+          title="Aligner à droite"
+          disabled={selected.length < 2}
+          onclick={() => align('right')}
+        >
+          ⇥
+        </button>
+        <button
+          aria-label="Aligner en haut"
+          title="Aligner en haut"
+          disabled={selected.length < 2}
+          onclick={() => align('top')}
+        >
+          ↟
+        </button>
+        <button
+          aria-label="Aligner en ligne"
+          title="Aligner en ligne"
+          disabled={selected.length < 2}
+          onclick={() => align('middle')}
+        >
+          ─
+        </button>
+        <button
+          aria-label="Aligner en bas"
+          title="Aligner en bas"
+          disabled={selected.length < 2}
+          onclick={() => align('bottom')}
+        >
+          ↡
+        </button>
+        <button
+          aria-label="Distribuer horizontalement"
+          title="Distribuer horizontalement"
+          disabled={selected.length < 3}
+          onclick={() => align('distribute-x')}
+        >
+          ↔
+        </button>
+        <button
+          aria-label="Distribuer verticalement"
+          title="Distribuer verticalement"
+          disabled={selected.length < 3}
+          onclick={() => align('distribute-y')}
+        >
+          ↕
+        </button>
+      </div>
+    {/if}
     <div class="group zoomtools">
       <button
         aria-label="Grille magnétique"
@@ -1253,9 +1342,9 @@
             {tool === 'connect'
               ? pendingFrom
                 ? 'Choisissez la destination'
-                : 'Glissez entre deux objets, ou cliquez deux fois'
+                : 'Reliez deux objets'
               : tool === 'select'
-                ? 'Maj + clic : sélection multiple'
+                ? 'Maj + clic : multi-sélection'
                 : tool === 'pan'
                   ? 'Glissez pour déplacer la vue'
                   : 'Cliquez pour placer la forme'}
@@ -1397,98 +1486,94 @@
       {:else if edge && edgeStyle}
         <div class="inspector-fields">
           <small>Forme {edge.from + 1} → forme {edge.to + 1}</small>
-          <h4>Tracé</h4>
-          <label>
-            Type de tracé <select
-              aria-label="Type de tracé"
-              value={edge.route?.type ?? 'straight'}
-              onchange={(e) => routingMode(e.currentTarget.value as RoutingMode)}
-            >
-              <option value="straight">Droit</option>
-              <option value="polyline">Segments libres</option>
-              <option value="orthogonal">Coudé à 90°</option>
-              <option value="curve">Courbe de Bézier</option>
-            </select>
-          </label>
-          {#if edge.route?.type === 'orthogonal'}
-            <label>
-              Direction du coude <select
-                aria-label="Direction du coude"
-                value={edge.route.axis}
-                onchange={(e) => setRouteAxis(e.currentTarget.value as 'x' | 'y')}
-              >
-                <option value="x">Segment central vertical</option>
-                <option value="y">Segment central horizontal</option>
-              </select>
-            </label>
-            <label>
-              {edge.route.axis === 'x' ? 'X' : 'Y'} du coude (cm)
-              <input
-                type="number"
-                aria-label="Position du coude (cm)"
-                step="0.25"
-                value={displayCm(edge.route.position * (edge.route.axis === 'y' ? -1 : 1))}
-                onchange={(e) => {
-                  if (
-                    edge?.route?.type === 'orthogonal' &&
-                    Number.isFinite(e.currentTarget.valueAsNumber)
-                  )
-                    setRoute({
-                      ...edge.route,
-                      position: bounded(
-                        e.currentTarget.valueAsNumber * 40 * (edge.route.axis === 'y' ? -1 : 1),
-                      ),
-                    });
-                }}
-              />
-            </label>
-            <small>Glissez la poignée centrale pour déplacer le coude.</small>
-          {:else if edge.route && (edge.route.type === 'polyline' || edge.route.type === 'curve')}
-            <small>Glissez les poignées sur le canevas ou modifiez les coordonnées.</small>
-            {#each edge.route.points as handle, i (i)}
-              <div class="route-point">
-                <strong>{edge.route.type === 'curve' ? 'Poignée ' : 'Point '}{i + 1}</strong>
-                {#if edge.route.type === 'polyline'}<button
-                    class="remove-point"
-                    aria-label={'Supprimer le point ' + (i + 1)}
-                    title={'Supprimer le point ' + (i + 1)}
-                    onclick={() => removeWaypoint(i)}
-                  >
-                    ×
-                  </button>{/if}
-                <div class="pair">
+          {#if edge.route}
+            <details class="route-details">
+              <summary>
+                Points du tracé <span>
+                  {edge.route.type === 'orthogonal' ? 1 : edge.route.points.length}
+                </span>
+              </summary>
+              <div class="route-fields">
+                {#if edge.route?.type === 'orthogonal'}
                   <label>
-                    X (cm)<input
-                      aria-label={'X du point ' + (i + 1) + ' (cm)'}
-                      type="number"
-                      step="0.25"
-                      value={displayCm(handle.x)}
-                      onchange={(e) => editHandle(i, 'x', e.currentTarget.valueAsNumber)}
-                    />
+                    Direction du coude <select
+                      aria-label="Direction du coude"
+                      value={edge.route.axis}
+                      onchange={(e) => setRouteAxis(e.currentTarget.value as 'x' | 'y')}
+                    >
+                      <option value="x">Segment central vertical</option>
+                      <option value="y">Segment central horizontal</option>
+                    </select>
                   </label>
                   <label>
-                    Y (cm)<input
-                      aria-label={'Y du point ' + (i + 1) + ' (cm)'}
+                    {edge.route.axis === 'x' ? 'X' : 'Y'} du coude (cm)
+                    <input
                       type="number"
+                      aria-label="Position du coude (cm)"
                       step="0.25"
-                      value={displayCm(-handle.y)}
-                      onchange={(e) => editHandle(i, 'y', -e.currentTarget.valueAsNumber)}
+                      value={displayCm(edge.route.position * (edge.route.axis === 'y' ? -1 : 1))}
+                      onchange={(e) => {
+                        if (
+                          edge?.route?.type === 'orthogonal' &&
+                          Number.isFinite(e.currentTarget.valueAsNumber)
+                        )
+                          setRoute({
+                            ...edge.route,
+                            position: bounded(
+                              e.currentTarget.valueAsNumber *
+                                40 *
+                                (edge.route.axis === 'y' ? -1 : 1),
+                            ),
+                          });
+                      }}
                     />
                   </label>
-                </div>
+                {:else if edge.route && (edge.route.type === 'polyline' || edge.route.type === 'curve')}
+                  {#each edge.route.points as handle, i (i)}
+                    <div class="route-point">
+                      <strong>{edge.route.type === 'curve' ? 'Poignée ' : 'Point '}{i + 1}</strong>
+                      {#if edge.route.type === 'polyline'}<button
+                          class="remove-point"
+                          aria-label={'Supprimer le point ' + (i + 1)}
+                          title={'Supprimer le point ' + (i + 1)}
+                          onclick={() => removeWaypoint(i)}
+                        >
+                          ×
+                        </button>{/if}
+                      <div class="pair">
+                        <label>
+                          X (cm)<input
+                            aria-label={'X du point ' + (i + 1) + ' (cm)'}
+                            type="number"
+                            step="0.25"
+                            value={displayCm(handle.x)}
+                            onchange={(e) => editHandle(i, 'x', e.currentTarget.valueAsNumber)}
+                          />
+                        </label>
+                        <label>
+                          Y (cm)<input
+                            aria-label={'Y du point ' + (i + 1) + ' (cm)'}
+                            type="number"
+                            step="0.25"
+                            value={displayCm(-handle.y)}
+                            onchange={(e) => editHandle(i, 'y', -e.currentTarget.valueAsNumber)}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  {/each}
+                  {#if edge.route.type === 'polyline'}<button
+                      aria-label="Ajouter un point au tracé"
+                      disabled={edge.route.points.length >= 32}
+                      onclick={() => addWaypointAt()}
+                    >
+                      ＋ Ajouter un point
+                    </button>{/if}
+                {/if}
               </div>
-            {/each}
-            {#if edge.route.type === 'polyline'}<button
-                aria-label="Ajouter un point au tracé"
-                disabled={edge.route.points.length >= 32}
-                onclick={() => addWaypointAt()}
-              >
-                ＋ Ajouter un point
-              </button>{/if}
-          {:else}
-            <small>Double-cliquez sur le lien pour ajouter un point libre.</small>
+            </details>
           {/if}
-          <h4>Flèche et libellé</h4>
+          <h4>Libellé</h4>
           <label>
             Libellé <input
               maxlength="1000"
@@ -1506,32 +1591,7 @@
               <option value="above">Au-dessus</option><option value="below">Au-dessous</option>
             </select>
           </label>
-          <label>
-            Sens <select
-              aria-label="Sens"
-              value={edgeStyle.direction}
-              onchange={(e) => updateEdge({ direction: e.currentTarget.value as Direction })}
-            >
-              <option value="->">→ Direct</option><option value="<-">← Inverse</option><option
-                value="<->"
-              >
-                ↔ Double
-              </option><option value="-">— Ligne</option>
-            </select>
-          </label>
-          <label>
-            Type de flèche <select
-              aria-label="Type de flèche"
-              value={edgeStyle.tip}
-              onchange={(e) => updateEdge({ tip: e.currentTarget.value as ArrowTip })}
-            >
-              <option value="default">Standard</option><option value="latex">Latex</option><option
-                value="stealth"
-              >
-                Stealth
-              </option>
-            </select>
-          </label>
+          <h4>Style du trait</h4>
           <label>
             Épaisseur du trait <input
               type="number"
@@ -1586,19 +1646,11 @@
       {:else if selected.length > 1}
         <div class="help">
           <strong>{selected.length} objets sélectionnés</strong>
-          <p>Utilisez les commandes d’alignement, de distribution ou déplacez le groupe.</p>
         </div>
       {:else}
         <div class="help">
-          <strong>Un dessin, sans code manuel</strong>
-          <p>
-            Placez des formes, puis reliez-les. Sélectionnez un objet ou un connecteur pour modifier
-            ses propriétés.
-          </p>
-          <p>
-            Maj+clic pour sélectionner plusieurs objets. Les flèches du clavier déplacent la
-            sélection.
-          </p>
+          <strong>Aucune sélection</strong>
+          <p>Sélectionnez un objet ou un connecteur.</p>
         </div>
       {/if}
     </aside>
@@ -1646,6 +1698,11 @@
   .group:last-child {
     border: 0;
     padding-right: 0;
+  }
+  .edge-tools button {
+    display: grid;
+    place-items: center;
+    padding: 0;
   }
   .zoomtools output {
     min-width: 46px;
@@ -1728,6 +1785,32 @@
   .route-handle:focus-visible {
     outline: 2px solid #5568de;
   }
+  .route-details {
+    grid-column: 1 / -1;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    min-width: 0;
+  }
+  .route-details summary {
+    cursor: pointer;
+    padding: 7px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .route-details summary span {
+    float: right;
+    font-weight: normal;
+    font-variant-numeric: tabular-nums;
+  }
+  .route-fields {
+    display: grid;
+    gap: 8px;
+    padding: 7px;
+    border-top: 1px solid var(--line);
+  }
+  .route-fields > button {
+    font-size: 12px;
+  }
   .route-point {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -1744,9 +1827,6 @@
     min-width: 22px;
     min-height: 22px;
     padding: 2px;
-  }
-  .inspector-fields > button {
-    font-size: 12px;
   }
   .resize-handle {
     cursor: nesw-resize;

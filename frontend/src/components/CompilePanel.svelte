@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import HelpCenter from './HelpCenter.svelte';
   import { onMount } from 'svelte';
   import {
     cancelCompilation,
@@ -119,12 +120,16 @@
       });
   }
   async function showProjects() {
-    if (workshopOpen && !editor?.closeWorkshop()) return;
-    await editor?.flush();
-    home = true;
-    panel = '';
-    fileMenu = false;
-    recent = await invoke<ProjectInfo[]>('recent_projects');
+    if (workshopOpen && !(await editor?.closeWorkshop())) return;
+    try {
+      await editor?.flush();
+      home = true;
+      panel = '';
+      fileMenu = false;
+      recent = await invoke<ProjectInfo[]>('recent_projects');
+    } catch (e) {
+      failure = String(e);
+    }
   }
   function menus(key: string) {
     closeMenus();
@@ -179,6 +184,7 @@
     localStorage.setItem('latexed.compileKey', shortcut);
   });
   function keypress(event: KeyboardEvent) {
+    if (document.querySelector('dialog.help-center[open]')) return;
     if (event.key === 'Escape') {
       panel = '';
       closeMenus();
@@ -262,7 +268,7 @@
         .catch(() => {});
   }
   async function change(action: () => Promise<ProjectInfo | null>) {
-    if (opening || compiling || (workshopOpen && !editor?.closeWorkshop())) return;
+    if (opening || compiling || (workshopOpen && !(await editor?.closeWorkshop()))) return;
     opening = true;
     failure = null;
     try {
@@ -320,14 +326,13 @@
         ? Promise.resolve(() => {})
         : getCurrentWindow()
             .onCloseRequested(async (event) => {
+              // Prevent native close synchronously; destroy only after user choice and successful flush.
+              event.preventDefault();
               try {
-                if (workshopOpen && !editor?.closeWorkshop()) {
-                  event.preventDefault();
-                  return;
-                }
+                if (workshopOpen && !(await editor?.closeWorkshop())) return;
                 await editor?.flush();
+                await getCurrentWindow().destroy();
               } catch (e) {
-                event.preventDefault();
                 failure = String(e);
               }
             })
@@ -550,6 +555,7 @@
     >
       <span></span>
     </button>
+    {#if !workshopOpen}<HelpCenter />{/if}
     <h1 title={heading}>{heading}</h1>
     <button class="package-btn" onclick={() => menus('packages')}>
       {i18n.t('studio.packages')}
