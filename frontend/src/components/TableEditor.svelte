@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import Icon from './Icon.svelte';
   import {
@@ -30,6 +31,67 @@
   let active = $state<Position>({ r: 0, c: 0 });
   let borderScope = $state<BorderScope>('table');
   let borderChoice = $state<Format['borders']>('grid');
+  const borderScopes: { value: BorderScope; label: string; highlight: string }[] = [
+    { value: 'cell', label: 'Cellules', highlight: 'M10 10h8v8h-8z' },
+    { value: 'row', label: 'Lignes', highlight: 'M2 10h24v8H2z' },
+    { value: 'column', label: 'Colonnes', highlight: 'M10 2h8v24h-8z' },
+    { value: 'table', label: 'Tableau', highlight: 'M2 2h24v24H2z' },
+  ];
+  const borderPresets: { value: Format['borders']; label: string }[] = [
+    { value: 'none', label: 'Aucune' },
+    { value: 'rows', label: 'Horizontales' },
+    { value: 'columns', label: 'Verticales' },
+    { value: 'grid', label: 'Grille' },
+    { value: 'booktabs', label: 'Booktabs · publication' },
+  ];
+  let borderOpen = $state(false);
+  let pickerPosition = $state({ left: 8, top: 8, width: 292, maxHeight: 320, above: false });
+  let borderPicker: HTMLDivElement;
+  let borderTrigger: HTMLButtonElement;
+  function positionBorders() {
+    if (!borderTrigger) return;
+    const trigger = borderTrigger.getBoundingClientRect();
+    const width = Math.min(292, Math.max(80, window.innerWidth - 16));
+    const below = window.innerHeight - trigger.bottom - 12;
+    const top = trigger.top - 12;
+    const above = below < 320 && top > below;
+    pickerPosition = {
+      left: Math.max(8, Math.min(trigger.left, window.innerWidth - width - 8)),
+      top: above ? window.innerHeight - trigger.top + 4 : trigger.bottom + 4,
+      width,
+      maxHeight: Math.max(80, above ? top : below),
+      above,
+    };
+  }
+  const scopeLabel = $derived(borderScopes.find((item) => item.value === borderScope)?.label ?? '');
+  async function toggleBorders() {
+    borderOpen = !borderOpen;
+    if (borderOpen) {
+      positionBorders();
+      await tick();
+      borderPicker
+        ?.querySelector<HTMLButtonElement>('.border-scope-tiles [aria-pressed="true"]')
+        ?.focus();
+    }
+  }
+  function closeBorders(restoreFocus = false) {
+    borderOpen = false;
+    if (restoreFocus) borderTrigger?.focus();
+  }
+  function dismissOutside(event: PointerEvent) {
+    if (borderOpen && event.target instanceof Node && !borderPicker?.contains(event.target))
+      closeBorders();
+  }
+  function borderEscape(event: KeyboardEvent) {
+    if (borderOpen && event.key === 'Escape') {
+      event.preventDefault();
+      closeBorders(true);
+    }
+  }
+  function chooseBorder(style: Format['borders']) {
+    applyBorder(style);
+    closeBorders(true);
+  }
   let visualBorders = $derived(resolvedBorders(rows, format));
   const chosenBorder = $derived(
     borderScope === 'table' ? format.borders : borderChoice === 'booktabs' ? 'rows' : borderChoice,
@@ -499,11 +561,36 @@
 </script>
 
 <svelte:window
+  onpointerdown={dismissOutside}
+  onresize={() => borderOpen && positionBorders()}
+  onscroll={() => borderOpen && positionBorders()}
+  onkeydown={borderEscape}
   onpointerup={pointerEnd}
   onpointercancel={() => {
     dragging = false;
   }}
 />
+{#snippet borderSample(style: Format['borders'], size: number)}
+  <svg aria-hidden="true" viewBox="0 0 28 28" width={size} height={size} fill="none">
+    <path
+      d="M2 2H26V26H2Z M2 10H26 M2 18H26 M10 2V26 M18 2V26"
+      stroke="currentColor"
+      opacity=".38"
+      stroke-dasharray="1.5 2"
+    />
+    {#if style === 'rows' || style === 'grid'}
+      <path d="M2 2H26 M2 10H26 M2 18H26 M2 26H26" stroke="currentColor" stroke-width="1.7" />
+    {/if}
+    {#if style === 'columns' || style === 'grid'}
+      <path d="M2 2V26 M10 2V26 M18 2V26 M26 2V26" stroke="currentColor" stroke-width="1.7" />
+    {/if}
+    {#if style === 'booktabs'}
+      <path d="M2 2H26 M2 26H26" stroke="currentColor" stroke-width="2.2" />
+      <path d="M2 10H26" stroke="currentColor" stroke-width="1.3" />
+    {/if}
+  </svg>
+{/snippet}
+
 <div class="table-workshop">
   <div class="table-toolbar">
     <div class="button-group">
@@ -615,6 +702,79 @@
           </svg>
         </button>
       {/each}
+    </div>
+    <div class="button-group border-picker" bind:this={borderPicker}>
+      <button
+        bind:this={borderTrigger}
+        title={'Bordures · ' + scopeLabel}
+        aria-expanded={borderOpen}
+        aria-label="Bordures"
+        onclick={toggleBorders}
+      >
+        {@render borderSample(chosenBorder, 18)}
+        Bordures <span aria-hidden="true">▾</span>
+      </button>
+      {#if borderOpen}
+        <div
+          class="border-popover"
+          role="group"
+          aria-label="Sélection des bordures"
+          style:left={pickerPosition.left + 'px'}
+          style:top={pickerPosition.above ? 'auto' : pickerPosition.top + 'px'}
+          style:bottom={pickerPosition.above ? pickerPosition.top + 'px' : 'auto'}
+          style:width={pickerPosition.width + 'px'}
+          style:max-height={pickerPosition.maxHeight + 'px'}
+        >
+          <span class="picker-label">Portée</span>
+          <div class="border-scope-tiles" role="group" aria-label="Portée">
+            {#each borderScopes as scope (scope.value)}
+              <button
+                class="border-tile"
+                aria-label={'Portée : ' + scope.label}
+                aria-pressed={borderScope === scope.value}
+                title={scope.label}
+                onclick={() => (borderScope = scope.value)}
+              >
+                <svg aria-hidden="true" viewBox="0 0 28 28" width="28" height="28">
+                  <path d={scope.highlight} fill="var(--accent)" opacity=".35" />
+                  <path
+                    d="M2 2H26V26H2Z M2 10H26 M2 18H26 M10 2V26 M18 2V26"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                    fill="none"
+                  />
+                </svg>
+                <span>{scope.label}</span>
+              </button>
+            {/each}
+          </div>
+          <span class="picker-label">Bordures</span>
+          <div class="border-style-tiles" role="group" aria-label="Préréglages des bordures">
+            {#each borderPresets.filter((item) => item.value !== 'booktabs' || borderScope === 'table') as preset (preset.value)}
+              <button
+                class="border-tile"
+                title={preset.label}
+                aria-label={preset.label}
+                aria-pressed={chosenBorder === preset.value}
+                onclick={() => chooseBorder(preset.value)}
+              >
+                {@render borderSample(preset.value, 30)}
+                <span>{preset.value === 'booktabs' ? 'Booktabs' : preset.label}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+      <button
+        aria-label="Appliquer les bordures"
+        title={'Appliquer les bordures · ' + scopeLabel}
+        onclick={() => {
+          applyBorder(chosenBorder);
+          closeBorders();
+        }}
+      >
+        Appliquer
+      </button>
     </div>
   </div>
 
@@ -745,30 +905,6 @@
 
     <aside class="properties" aria-label="Propriétés du tableau">
       <h3>Propriétés du tableau</h3>
-      <label for="border-scope">Appliquer les bordures à</label>
-      <select id="border-scope" bind:value={borderScope}>
-        <option value="cell">Cellule(s) sélectionnée(s)</option>
-        <option value="row">Ligne(s) sélectionnée(s)</option>
-        <option value="column">Colonne(s) sélectionnée(s)</option>
-        <option value="table">Tout le tableau</option>
-      </select>
-      <label for="table-style">Bordures</label>
-      <select
-        id="table-style"
-        value={chosenBorder}
-        onchange={(e) => applyBorder(e.currentTarget.value as Format['borders'])}
-      >
-        <option value="none">Aucune</option>
-        <option value="rows">Horizontales</option>
-        <option value="columns">Verticales</option>
-        <option value="grid">Grille</option>
-        {#if borderScope === 'table'}<option value="booktabs">Booktabs · publication</option>{/if}
-      </select>
-      <button onclick={() => applyBorder(chosenBorder)}>Appliquer les bordures</button>
-      <small>
-        Au croisement de deux sélections, le dernier réglage gagne. Traits renforcés = bordures
-        exportées.
-      </small>
       <label for="table-width">Largeur</label>
       <select
         id="table-width"
@@ -855,6 +991,8 @@
     min-width: 0;
   }
   .table-toolbar {
+    position: relative;
+    z-index: 3;
     display: flex;
     gap: 8px;
     align-items: center;
@@ -907,6 +1045,62 @@
     justify-content: flex-start;
     border: 0;
     text-align: start;
+  }
+  .border-popover {
+    position: fixed;
+    z-index: 100;
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 8px;
+    display: grid;
+    gap: 6px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 18px #0006;
+  }
+  .picker-label {
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .border-scope-tiles,
+  .border-style-tiles {
+    display: grid;
+    gap: 5px;
+  }
+  .border-scope-tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .border-style-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .border-popover .border-tile {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    min-height: 52px;
+    aspect-ratio: 1;
+    padding: 5px 3px;
+    gap: 3px;
+    font-size: 10px;
+    line-height: 1.2;
+    text-align: center;
+    overflow: hidden;
+  }
+  .border-tile svg {
+    flex: none;
+  }
+  .border-tile span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .border-tile:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   .merge-confirm {
     padding: 8px;

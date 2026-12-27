@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import HelpCenter from './HelpCenter.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { i18n } from '../lib/i18n.svelte';
@@ -104,7 +105,7 @@
     codeOpen = false;
   }
   async function inspect(name: string) {
-    if (workshopKind && !leaveWorkshop()) return;
+    if (workshopKind && !(await leaveWorkshop())) return;
     if (/\.(png|jpe?g|pdf)$/i.test(name)) {
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);
       const bytes = await invoke<ArrayBuffer>('media', { name });
@@ -144,6 +145,8 @@
   }
   function modal(node: HTMLDialogElement) {
     node.showModal();
+    if (node.classList.contains('safety-dialog'))
+      node.querySelector<HTMLButtonElement>('header button')?.focus();
     return {
       destroy() {
         node.close();
@@ -260,11 +263,8 @@
     answer = '';
     candidate = undefined;
   }
-  export function tool(name: string) {
-    if (workshopKind) {
-      workshopNotice = 'Fermez l’atelier pour utiliser les autres outils.';
-      return;
-    }
+  export async function tool(name: string) {
+    if (workshopKind && !(await leaveWorkshop())) return;
     codeOpen = false;
     if (name === 'table' || name === 'draw') {
       begin(name);
@@ -459,7 +459,7 @@
     names = all.filter((n) => !n.endsWith('/') && !mediaFiles.includes(n));
   }
   async function open(name: string) {
-    if (workshopKind && !leaveWorkshop()) return;
+    if (workshopKind && !(await leaveWorkshop())) return;
     await flush();
     const text = await invoke<string>('load', { name });
     room =
@@ -538,7 +538,7 @@
             }
             content = u.state.doc.toString();
             clearTimeout(timer);
-            timer = setTimeout(() => void flush().catch((e) => (notice = String(e))), 500);
+            timer = setTimeout(() => void flush().catch((e) => (sourceError = String(e))), 500);
           }
         }),
       ],
@@ -552,6 +552,7 @@
   export async function jump(name: string, line: number, diagnose = false) {
     const resolved = projectName(name, names);
     if (!resolved) throw Error('Source absente du projet : ' + name);
+    if (workshopKind && !(await leaveWorkshop())) return;
     if (resolved !== active) await open(resolved);
     if (view) {
       const pos = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, line))).from;
@@ -571,6 +572,7 @@
       await fn();
     } catch (e) {
       notice = String(e);
+      if (!mode) sourceError = String(e);
     } finally {
       busy = false;
     }
@@ -739,6 +741,7 @@
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: previous } });
   }
   async function create() {
+    if (workshopKind && !(await leaveWorkshop())) return;
     if (kindToCreate === 'file' && !/\.(tex|bib|sty|cls|tikz|json)$/i.test(fresh))
       throw Error('Précisez une extension valide, par exemple chapitre.tex.');
     if (kindToCreate === 'folder') {
@@ -805,6 +808,18 @@
   }
 
   let discardPending = $state(false);
+  let leaveResolve: ((allow: boolean) => void) | null = null;
+  let workshopError = $state('');
+  let workshopErrorCanCopy = $state(false);
+  let sourceError = $state('');
+  function cancelLeave() {
+    if (workshopBusy) return;
+    discardPending = false;
+    workshopError = '';
+    const resolve = leaveResolve;
+    leaveResolve = null;
+    resolve?.(false);
+  }
   let target = $state<{ file: string; from: number; to: number; original: string } | null>(null);
   function generate(): Generated {
     if (workshopKind === 'table') return table(asset, rows, format) as Generated;
@@ -840,6 +855,7 @@
     codeOpen = false;
     mode = '';
     workshopNotice = '';
+    workshopError = '';
     previewBytes = null;
     previewOpen = false;
     previewLog = '';
@@ -852,24 +868,39 @@
     }
     onworkshop(true);
   }
-  function leaveWorkshop(force = false) {
-    if (!workshopKind) return true;
-    if (workshopBusy || previewBusy) return false;
-    if (dirtyWorkshop && !force) {
-      discardPending = true;
-      workshopNotice =
-        'Modifications non enregistrées. Enregistrez ou abandonnez-les pour fermer l’atelier.';
-      return false;
-    }
+  function finishWorkshop() {
     workshopKind = '';
     edited = null;
     target = null;
     previewBytes = null;
     previewLog = '';
     workshopNotice = '';
+    workshopError = '';
     discardPending = false;
     onworkshop(false);
-    return true;
+  }
+  async function leaveWorkshop(): Promise<boolean> {
+    if (!workshopKind) return true;
+    if (workshopBusy || discardPending) return false;
+    if (previewBusy) return false;
+    if (!dirtyWorkshop) {
+      finishWorkshop();
+      return true;
+    }
+    discardPending = true;
+    workshopError = '';
+    return new Promise<boolean>((resolve) => (leaveResolve = resolve));
+  }
+  async function chooseLeave(choice: 'save' | 'copy' | 'discard') {
+    if (workshopBusy || !leaveResolve) return;
+    if (choice !== 'discard') {
+      const saved = await workshopAction(() => saveWorkshop(choice === 'copy'), true);
+      if (!saved || dirtyWorkshop) return;
+    }
+    const resolve = leaveResolve;
+    leaveResolve = null;
+    finishWorkshop();
+    resolve(true);
   }
   export function closeWorkshop() {
     return leaveWorkshop();
@@ -877,8 +908,8 @@
   export function hasUnsavedWorkshop() {
     return dirtyWorkshop;
   }
-  function begin(kind: string) {
-    if (workshopKind && !leaveWorkshop()) return;
+  async function begin(kind: string) {
+    if (workshopKind && !(await leaveWorkshop())) return;
     edited = null;
     savedSignature = '';
     format = defaults();
@@ -971,34 +1002,37 @@
     if (edited && edited.base.split('/').pop() === asset) return edited.base;
     return (workshopKind === 'table' ? 'Tableau/' : 'TikZ/') + asset;
   }
-  async function workshopAction(fn: () => Promise<void>) {
-    if (workshopBusy || previewBusy) return;
+  async function workshopAction(fn: () => Promise<void>, canCopy = false) {
+    if (workshopBusy || previewBusy) return false;
     workshopBusy = true;
     workshopNotice = '';
+    workshopErrorCanCopy = false;
     try {
       await fn();
+      workshopError = '';
+      return true;
     } catch (e) {
-      workshopNotice = String(e);
+      workshopError = e instanceof Error ? e.message : String(e);
+      workshopErrorCanCopy =
+        canCopy && /existe déjà|a changé|modifié manuellement/i.test(workshopError);
+      return false;
     } finally {
       workshopBusy = false;
     }
   }
   async function saveWorkshop(asCopy = false) {
     if (room) throw Error('Terminez la coédition avant de modifier cet élément.');
+    baseName(); // Validate before selecting a copy name.
     await flush();
-    if (
-      asCopy &&
-      (edited?.base.split('/').pop() === asset ||
-        names.some((n) =>
-          n.startsWith((workshopKind === 'table' ? 'Tableau/' : 'TikZ/') + asset + '.'),
-        ))
-    ) {
-      const stem = asset;
+    if (asCopy) await refresh();
+    const folder = workshopKind === 'table' ? 'Tableau/' : 'TikZ/';
+    const taken = (candidate: string) =>
+      names.some((n) => n.toLowerCase().startsWith((folder + candidate + '.').toLowerCase()));
+    if (asCopy && (edited?.base.split('/').pop() === asset || taken(asset))) {
+      const stem = asset.slice(0, 65);
       let candidate = stem + '-copie',
         i = 2;
-      const folder = workshopKind === 'table' ? 'Tableau/' : 'TikZ/';
-      while (names.some((n) => n.startsWith(folder + candidate + '.')))
-        candidate = stem + '-copie-' + i++;
+      while (taken(candidate)) candidate = stem + '-copie-' + i++;
       asset = candidate;
     }
     const base = baseName();
@@ -1019,7 +1053,6 @@
     await invoke('workshop_write', { files });
     edited = { base, json, tex: result.tex, model: merged, conflict: false };
     savedSignature = signature(result);
-    discardPending = false;
     workshopNotice = 'Enregistré : ' + base + '.tex';
     await refresh();
   }
@@ -1060,7 +1093,7 @@
       onsaved();
     }
     workshopBusy = false;
-    leaveWorkshop(true);
+    finishWorkshop();
     await refresh();
     onopenfile();
     await tick();
@@ -1112,6 +1145,7 @@
     });
   });
   onDestroy(() => {
+    leaveResolve?.(false);
     clearTimeout(timer);
     completionSources.clear();
     linter?.dispose();
@@ -1122,7 +1156,7 @@
 
 <svelte:window
   onbeforeunload={(e) => {
-    if (content !== original || dirtyWorkshop) {
+    if (content !== original || dirtyWorkshop || workshopBusy) {
       e.preventDefault();
       e.returnValue = '';
     }
@@ -1461,6 +1495,7 @@
       >
         {previewBusy ? 'Compilation…' : 'Compiler l’aperçu'}
       </button>
+      <HelpCenter initial={workshopKind === 'table' ? 'table' : 'tikz'} />
       <button
         aria-label="Fermer l’atelier"
         onclick={() => leaveWorkshop()}
@@ -1536,18 +1571,13 @@
           <header>
             <h3>Aperçu compilé isolé</h3>
           </header>
-          {#if previewStale}<small>
-              Le modèle a changé. Recompilez pour actualiser l’aperçu.
-            </small>{/if}
+          {#if previewStale}<small> Aperçu à actualiser. </small>{/if}
           {#if previewBytes}<WorkshopPdfPreview data={previewBytes} />{:else}<div
               class="workshop-empty"
             >
               <Icon name="file" />
               <p>{previewBusy ? 'Compilation du modèle seul…' : 'Aucun PDF compilé'}</p>
-              <small>
-                Tectonic compile le modèle seul, dans un document article indépendant. Le style du
-                document maître peut différer.
-              </small>
+              <small> Compilation isolée du document maître. </small>
             </div>{/if}
           {#if previewLog && !previewBytes && !previewBusy}<button
               disabled={workshopBusy}
@@ -1558,13 +1588,6 @@
         </aside>{/if}
     </div>
     {#if workshopNotice}<p role="status" class="workshop-status">{workshopNotice}</p>{/if}
-    {#if discardPending}<div class="workshop-discard">
-        <button onclick={() => leaveWorkshop(true)}>Abandonner les modifications</button><button
-          onclick={() => (discardPending = false)}
-        >
-          Continuer l’édition
-        </button>
-      </div>{/if}
     <footer class="workshop-footer">
       <span>
         {workshopKind === 'table'
@@ -1572,14 +1595,14 @@
           : items.length + ' formes'}
       </span>
       <button
-        disabled={!generated || workshopBusy || previewBusy}
-        onclick={() => void workshopAction(() => saveWorkshop(true))}
+        disabled={workshopBusy || previewBusy}
+        onclick={() => void workshopAction(() => saveWorkshop(true), true)}
       >
         Enregistrer sous
       </button>
       <button
-        disabled={!generated || workshopBusy || previewBusy}
-        onclick={() => void workshopAction(() => saveWorkshop())}
+        disabled={workshopBusy || previewBusy}
+        onclick={() => void workshopAction(() => saveWorkshop(), true)}
       >
         Enregistrer
       </button>
@@ -1756,6 +1779,102 @@
     </div>
   </dialog>{/if}
 
+{#if discardPending || workshopError || sourceError}
+  <dialog
+    use:modal
+    class="atelier safety-dialog"
+    aria-labelledby="safety-title"
+    oncancel={(e) => {
+      e.preventDefault();
+      if (workshopBusy) return;
+      if (discardPending) cancelLeave();
+      else {
+        workshopError = '';
+        sourceError = '';
+      }
+    }}
+  >
+    <header>
+      <h2 id="safety-title">
+        {discardPending
+          ? 'Modifications non enregistrées'
+          : workshopError
+            ? 'Action impossible'
+            : 'Enregistrement ou action impossible'}
+      </h2>
+      <button
+        aria-label="Fermer le message"
+        disabled={workshopBusy}
+        onclick={() => {
+          if (discardPending) cancelLeave();
+          else {
+            workshopError = '';
+            sourceError = '';
+          }
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </header>
+    <div class="atelier-body">
+      {#if discardPending}
+        <p>Enregistrer « {asset} » avant de quitter l’atelier ?</p>
+        <p>
+          Quitter sans enregistrer perd uniquement les modifications depuis le dernier
+          enregistrement. Les fichiers déjà enregistrés sont conservés.
+        </p>
+      {/if}
+      {#if workshopError || sourceError}
+        <div role="alert" class="safety-error">{workshopError || sourceError}</div>
+        <p>
+          Vos modifications restent disponibles. {workshopErrorCanCopy && workshopError
+            ? 'Choisissez un autre nom ou enregistrez une copie.'
+            : 'Corrigez le problème puis réessayez.'}
+        </p>
+      {/if}
+      <div class="safety-actions">
+        {#if discardPending}
+          <button
+            disabled={workshopBusy}
+            onclick={() => void chooseLeave('discard')}
+            class="danger-action"
+          >
+            Quitter sans enregistrer
+          </button>
+          {#if workshopError && workshopErrorCanCopy}
+            <button disabled={workshopBusy || !generated} onclick={() => void chooseLeave('copy')}>
+              Enregistrer une copie et quitter
+            </button>
+          {/if}
+          <button disabled={workshopBusy} onclick={cancelLeave}>Continuer l’édition</button>
+          <button class="solid" disabled={workshopBusy} onclick={() => void chooseLeave('save')}>
+            {workshopBusy ? 'Enregistrement…' : 'Enregistrer et quitter'}
+          </button>
+        {:else}
+          <button
+            disabled={workshopBusy}
+            onclick={() => {
+              workshopError = '';
+              sourceError = '';
+            }}
+          >
+            Continuer l’édition
+          </button>
+          {#if workshopError && workshopErrorCanCopy}
+            <button
+              class="solid"
+              disabled={workshopBusy || !generated}
+              onclick={() => void workshopAction(() => saveWorkshop(true), true)}
+            >
+              Enregistrer une copie
+            </button>
+          {/if}
+        {/if}
+      </div>
+    </div>
+  </dialog>
+{/if}
+
 <style>
   dialog.compact {
     width: min(470px, 94vw);
@@ -1837,5 +1956,35 @@
     max-height: 180px;
     background: var(--soft);
     padding: 12px;
+  }
+
+  .safety-dialog {
+    width: min(550px, 92vw);
+  }
+  .safety-dialog .atelier-body {
+    gap: 12px;
+  }
+  .safety-dialog p {
+    margin: 0;
+    line-height: 1.5;
+  }
+  .safety-error {
+    border: 1px solid var(--error);
+    border-inline-start-width: 4px;
+    border-radius: 6px;
+    padding: 12px;
+    color: var(--error);
+    overflow-wrap: anywhere;
+  }
+  .safety-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .danger-action {
+    color: var(--error);
+    border-color: var(--error);
+    margin-inline-end: auto;
   }
 </style>
