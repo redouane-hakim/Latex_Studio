@@ -168,6 +168,25 @@ try {
   );
   await page.getByRole("button", { name: /Mon premier article/ }).click();
   await page.locator(".cm-content").waitFor();
+  // Actual ZIP round trip without a package download, even while hidden help headings exist.
+  await page.getByRole("button", { name: "Fichier", exact: true }).click();
+  const zipped = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Exporter le projet ZIP" }).click();
+  const archive = await (await zipped).path();
+  await page.locator('input[accept=".zip"]').setInputFiles({
+    name: "copie.zip",
+    mimeType: "application/zip",
+    buffer: await readFile(archive),
+  });
+  await page
+    .locator(".studio-top > h1")
+    .filter({ hasText: /^copie-/ })
+    .waitFor();
+  await page
+    .getByRole("navigation", { name: "Ouvrir une source" })
+    .getByRole("button", { name: "Tableau/before-project.tex", exact: true })
+    .waitFor();
+  await page.locator(".cm-content").waitFor();
   await start();
   await cell.fill("Avant fermeture");
   assert.equal(await page.locator(".workshop-dirty").count(), 1);
