@@ -1969,3 +1969,211 @@ body .drawer.preferences {
     max-width: 100%;
   }
 }
+
+/* Shared editor workshops: retain files and application chrome, replace only the source/PDF panes. */
+.work-grid[data-workshop='true'] {
+  grid-template-columns: var(--file-size, clamp(170px, 17vw, 270px)) minmax(0, 1fr);
+}
+.work-grid[data-workshop='true'].collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.work-grid[data-workshop='true'] > .editor-pane,
+.work-grid[data-workshop='true'] > .pdf-pane,
+.work-grid[data-workshop='true'] > .pane-handle {
+  display: none;
+}
+.workshop-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--paper);
+  color: var(--ink);
+}
+.workshop-heading,
+.workshop-footer,
+.workshop-preview > header,
+.workshop-drawer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+.workshop-heading label,
+.workshop-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workshop-heading label {
+  margin-inline-start: auto;
+}
+.workshop-heading input {
+  width: min(160px, 32vw);
+}
+.workshop-tabs strong {
+  padding: 8px 12px;
+  border-bottom: 2px solid var(--accent);
+  background: var(--selected);
+  border-radius: 5px 5px 0 0;
+}
+.workshop-dirty {
+  color: var(--accent);
+}
+.workshop-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.workshop-body.with-preview {
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+}
+.workshop-canvas {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.workshop-drawer {
+  flex: 1;
+  min-height: 145px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+.workshop-drawer-tabs button[aria-selected='true'] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.workshop-copy {
+  margin-inline-start: auto;
+}
+.workshop-drawer pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  margin: 0;
+  padding: 14px;
+  min-height: 110px;
+  flex: 1;
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+}
+.workshop-preview {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--line);
+  background: var(--stage);
+}
+.workshop-preview > header {
+  justify-content: space-between;
+}
+.workshop-preview > small {
+  padding: 10px;
+}
+.workshop-preview .preview {
+  min-height: 300px;
+}
+.workshop-empty {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  color: var(--muted);
+  flex: 1;
+  min-height: 230px;
+  padding: 24px;
+}
+.workshop-empty svg {
+  width: 30px;
+  height: 30px;
+}
+.workshop-status,
+.workshop-discard {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.workshop-discard {
+  display: flex;
+  gap: 8px;
+}
+.workshop-footer {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.workshop-footer > span {
+  margin-inline-end: auto;
+  color: var(--muted);
+}
+@media (max-width: 850px) {
+  .work-grid[data-workshop='true'],
+  .work-grid[data-workshop='true'].collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .work-grid[data-workshop='true'][data-mobile='files'] > .workshop-pane {
+    display: none;
+  }
+  .work-grid[data-workshop='true'][data-mobile='files'] > .explorer {
+    display: block;
+  }
+  .workshop-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .workshop-canvas,
+  .workshop-preview {
+    flex: none;
+    overflow: visible;
+  }
+  .workshop-preview {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+  .workshop-drawer pre {
+    max-height: 250px;
+  }
+}
+
+/* Keep a usable canvas even when an isolated PDF is open on a compact desktop. */
+@media (min-width: 851px) and (max-width: 1180px) {
+  .workshop-body.with-preview {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(350px, auto);
+  }
+  .workshop-preview {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* Keep the source/diagnostics visible while the grid or drawing inspector scrolls. */
+@media (min-width: 851px) {
+  .workshop-canvas > .table-workshop,
+  .workshop-canvas > .tikz-workshop {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+  .workshop-drawer {
+    flex: 0 0 clamp(145px, 26vh, 240px);
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workshop-drawer pre {
+    min-height: 0;
+  }
+}

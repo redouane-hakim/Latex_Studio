@@ -11,6 +11,7 @@ import { fontEnvironment } from "./fonts.mjs";
 import { checkBinary, latexLint } from "./lint.mjs";
 import { models, assist } from "./assistant.mjs";
 import { completionHistory } from "./completion-history.mjs";
+import { workshopWrite, workshopPreview } from "./workshops.mjs";
 import { Builds, command } from "./build.mjs";
 import { importZip, exportZip } from "./archive.mjs";
 
@@ -81,7 +82,9 @@ const builds = new Builds(
   ),
   projects = new Map();
 const recentFile = path.join(data, "recent.json");
-const commandHistory = completionHistory(path.join(data, "completion-history.json"));
+const commandHistory = completionHistory(
+  path.join(data, "completion-history.json"),
+);
 let recent = await fs
   .readFile(recentFile, "utf8")
   .then(JSON.parse)
@@ -357,6 +360,15 @@ async function handle(cmd, a, p) {
       return folderSettings(p);
     case "save_project_settings":
       return writeSettings(p, a.value);
+    case "workshop_write": {
+      for (const f of Array.isArray(a.files) ? a.files : []) {
+        if (rooms.has(await p.file(f.name)))
+          throw Error("Fermez la coédition avant de modifier cet élément.");
+      }
+      return workshopWrite(p, a.files);
+    }
+    case "workshop_preview":
+      return workshopPreview(builds, a.tex, a.download === true);
     case "completion_history":
       return commandHistory.read();
     case "completion_record":

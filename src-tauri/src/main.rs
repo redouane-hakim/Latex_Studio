@@ -63,6 +63,8 @@ fn main() {
             lsp::completions,
             editor::load,
             editor::save,
+            editor::workshop_write,
+            commands::workshop_preview,
             editor::backup,
             editor::import_image,
             editor::media,
