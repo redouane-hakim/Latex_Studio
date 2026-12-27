@@ -6,14 +6,14 @@
   import { invoke as call, localStudio, fileBase64, projectId } from '../lib/transport';
   import { basicSetup, EditorView } from 'codemirror';
   import { StateField, StateEffect } from '@codemirror/state';
-  import { Decoration, keymap, type DecorationSet } from '@codemirror/view';
+  import { Decoration, type DecorationSet } from '@codemirror/view';
   import {
-    acceptCompletion,
     autocompletion,
     insertCompletionText,
     pickedCompletion,
     type CompletionContext,
   } from '@codemirror/autocomplete';
+  import { latexCompletionUI } from '../lib/latex-completion-ui';
   import {
     normalizeHistory,
     remember,
@@ -50,7 +50,7 @@
     loadDrawing,
   } from '../lib/assets';
   import InsertMenu from './InsertMenu.svelte';
-  import PdfPreview from './PdfPreview.svelte';
+  import WorkshopPdfPreview from './WorkshopPdfPreview.svelte';
   import { table as legacyTable, drawing as legacyDrawing } from '../lib/legacy-workshop';
   import {
     addDependencies,
@@ -490,26 +490,15 @@
           ]),
         ),
         marker,
+        latexCompletionUI(),
         basicSetup,
         autocompletion({
           override: [completion],
           activateOnTyping: true,
-          activateOnTypingDelay: 120,
+          activateOnTypingDelay: 60,
+          selectOnOpen: true,
           interactionDelay: 0,
           maxRenderedOptions: 12,
-        }),
-        keymap.of([{ key: 'Tab', run: acceptCompletion }]),
-        EditorView.baseTheme({
-          '.cm-tooltip-autocomplete': {
-            backgroundColor: 'var(--soft)',
-            color: 'var(--ink)',
-            border: '1px solid var(--line)',
-            borderRadius: '6px',
-          },
-          '.cm-tooltip-autocomplete ul li[aria-selected=true]': {
-            backgroundColor: 'var(--selected)',
-            color: 'var(--accent)',
-          },
         }),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
@@ -783,6 +772,38 @@
   let previewLog = $state('');
   let previewSignature = $state('');
   let drawer = $state<'code' | 'diagnostics'>('code');
+  let drawerCollapsed = $state(false);
+  let drawerHeight = $state(185);
+  let workshopCanvas = $state<HTMLDivElement>();
+  function drawerLimit() {
+    return Math.max(100, (workshopCanvas?.clientHeight ?? 480) - 120);
+  }
+  function resizeDrawer(value: number) {
+    drawerHeight = Math.max(100, Math.min(drawerLimit(), Math.round(value)));
+  }
+  function dragDrawer(event: PointerEvent) {
+    if (
+      !workshopCanvas ||
+      !(event.currentTarget instanceof HTMLElement) ||
+      !event.currentTarget.hasPointerCapture(event.pointerId)
+    )
+      return;
+    drawerCollapsed = false;
+    resizeDrawer(workshopCanvas.getBoundingClientRect().bottom - event.clientY);
+  }
+  function resizeDrawerKey(event: KeyboardEvent) {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'Home') {
+      drawerCollapsed = true;
+      return;
+    }
+    drawerCollapsed = false;
+    resizeDrawer(
+      event.key === 'End' ? drawerLimit() : drawerHeight + (event.key === 'ArrowUp' ? 24 : -24),
+    );
+  }
+
   let discardPending = $state(false);
   let target = $state<{ file: string; from: number; to: number; original: string } | null>(null);
   function generate(): Generated {
@@ -1066,11 +1087,13 @@
       } else {
         previewBytes = null;
         drawer = 'diagnostics';
+        drawerCollapsed = false;
         workshopNotice = 'La compilation de l’aperçu a échoué.';
       }
     } catch (e) {
       previewLog = String(e);
       drawer = 'diagnostics';
+      drawerCollapsed = false;
       workshopNotice = 'La compilation de l’aperçu a échoué.';
       previewBytes = null;
     } finally {
@@ -1447,21 +1470,45 @@
       </button>
     </header>
     <div class="workshop-body" class:with-preview={previewOpen}>
-      <div class="workshop-canvas" inert={workshopBusy}>
+      <div
+        class="workshop-canvas"
+        bind:this={workshopCanvas}
+        inert={workshopBusy}
+        style={`--workshop-code-height:${drawerHeight}px`}
+      >
         {#if workshopKind === 'table'}<TableEditor bind:rows bind:format />{:else}<TikzEditor
             bind:items
             bind:arrows
             bind:stroke
           />{/if}
-        <div class="workshop-drawer">
+        {#if !drawerCollapsed}<button
+            class="workshop-drawer-handle"
+            aria-label="Ajuster la hauteur du code"
+            title="Glisser, flèches haut/bas ou double-clic pour réinitialiser"
+            onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+            onpointermove={dragDrawer}
+            onkeydown={resizeDrawerKey}
+            ondblclick={() => resizeDrawer(185)}
+          ></button>{/if}
+        <div class="workshop-drawer" class:collapsed={drawerCollapsed}>
           <div class="workshop-drawer-tabs" role="tablist" aria-label="Code et diagnostics">
-            <button role="tab" aria-selected={drawer === 'code'} onclick={() => (drawer = 'code')}>
+            <button
+              role="tab"
+              aria-selected={drawer === 'code'}
+              onclick={() => {
+                drawer = 'code';
+                drawerCollapsed = false;
+              }}
+            >
               Code LaTeX
             </button>
             <button
               role="tab"
               aria-selected={drawer === 'diagnostics'}
-              onclick={() => (drawer = 'diagnostics')}
+              onclick={() => {
+                drawer = 'diagnostics';
+                drawerCollapsed = false;
+              }}
             >
               Diagnostics
             </button>
@@ -1472,10 +1519,17 @@
               >
                 {copied || 'Copier le code'}
               </button>{/if}
+            <button
+              class="workshop-drawer-toggle"
+              aria-expanded={!drawerCollapsed}
+              onclick={() => (drawerCollapsed = !drawerCollapsed)}
+            >
+              {drawerCollapsed ? 'Afficher le code' : 'Réduire le code'}
+            </button>
           </div>
-          <pre>{drawer === 'code'
-              ? source || 'Complétez le modèle pour générer le code.'
-              : previewLog || 'Aucun diagnostic. Compilez l’aperçu.'}</pre>
+          {#if !drawerCollapsed}<pre>{drawer === 'code'
+                ? source || 'Complétez le modèle pour générer le code.'
+                : previewLog || 'Aucun diagnostic. Compilez l’aperçu.'}</pre>{/if}
         </div>
       </div>
       {#if previewOpen}<aside class="workshop-preview">
@@ -1485,11 +1539,9 @@
           {#if previewStale}<small>
               Le modèle a changé. Recompilez pour actualiser l’aperçu.
             </small>{/if}
-          {#if previewBytes}<PdfPreview
-              data={previewBytes}
-              marks={[]}
-              onsource={() => {}}
-            />{:else}<div class="workshop-empty">
+          {#if previewBytes}<WorkshopPdfPreview data={previewBytes} />{:else}<div
+              class="workshop-empty"
+            >
               <Icon name="file" />
               <p>{previewBusy ? 'Compilation du modèle seul…' : 'Aucun PDF compilé'}</p>
               <small>
