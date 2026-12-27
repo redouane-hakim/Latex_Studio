@@ -2,6 +2,9 @@
   import { SvelteSet } from 'svelte/reactivity';
   import Icon from './Icon.svelte';
   import {
+    applyBorderScope,
+    resolvedBorders,
+    transposeBorderStyles,
     changeAxis,
     copyTable,
     expandedRange,
@@ -14,6 +17,7 @@
     range,
     splitCells,
     table,
+    type BorderScope,
     type Align,
     type Cell,
     type Format,
@@ -24,6 +28,41 @@
 
   let { rows = $bindable(), format = $bindable() }: { rows: Cell[][]; format: Format } = $props();
   let active = $state<Position>({ r: 0, c: 0 });
+  let borderScope = $state<BorderScope>('table');
+  let borderChoice = $state<Format['borders']>('grid');
+  let visualBorders = $derived(resolvedBorders(rows, format));
+  const chosenBorder = $derived(
+    borderScope === 'table' ? format.borders : borderChoice === 'booktabs' ? 'rows' : borderChoice,
+  );
+  function applyBorder(style: Format['borders']) {
+    borderChoice = style;
+    const target =
+      borderScope === 'row' || borderScope === 'column'
+        ? range(
+            { r: Math.min(rows.length - 1, anchor.r), c: Math.min(width - 1, anchor.c) },
+            { r: Math.min(rows.length - 1, active.r), c: Math.min(width - 1, active.c) },
+          )
+        : selected;
+    update((draft) => applyBorderScope(draft, target, borderScope, style));
+  }
+  function markSegments(r: number, c: number, cell: Cell) {
+    const h = cell.rowspan ?? 1,
+      w = cell.colspan ?? 1;
+    const marks: { side: 'top' | 'bottom' | 'left' | 'right'; start: number; size: number }[] = [];
+    for (let j = 0; j < w; j++) {
+      if (visualBorders.horizontal[r]?.[c + j])
+        marks.push({ side: 'top', start: (100 * j) / w, size: 100 / w });
+      if (r + h === rows.length && visualBorders.horizontal[r + h]?.[c + j])
+        marks.push({ side: 'bottom', start: (100 * j) / w, size: 100 / w });
+    }
+    for (let i = 0; i < h; i++) {
+      if (visualBorders.vertical[r + i]?.[c])
+        marks.push({ side: 'left', start: (100 * i) / h, size: 100 / h });
+      if (c + w === width && visualBorders.vertical[r + i]?.[c + w])
+        marks.push({ side: 'right', start: (100 * i) / h, size: 100 / h });
+    }
+    return marks;
+  }
   let anchor = $state<Position>({ r: 0, c: 0 });
   let history = $state<TableState[]>([]);
   let future = $state<TableState[]>([]);
@@ -178,16 +217,19 @@
     if (!dragging && (active.r !== r || active.c !== c)) select(r, c);
   }
   function selectRow(r: number) {
+    borderScope = 'row';
     anchor = { r, c: 0 };
     active = { r, c: width - 1 };
     resetTransient();
   }
   function selectColumn(c: number) {
+    borderScope = 'column';
     anchor = { r: 0, c };
     active = { r: rows.length - 1, c };
     resetTransient();
   }
   function selectAll() {
+    borderScope = 'table';
     anchor = { r: 0, c: 0 };
     active = { r: rows.length - 1, c: width - 1 };
     resetTransient();
@@ -422,6 +464,7 @@
         );
         draft.format.align = [];
         draft.format.header = false;
+        transposeBorderStyles(draft);
       })
     ) {
       active = { r: active.c, c: active.r };
@@ -647,6 +690,13 @@
                       rowspan={item.rowspan ?? 1}
                       colspan={item.colspan ?? 1}
                     >
+                      {#each markSegments(i, j, item) as mark (mark.side + ':' + mark.start)}
+                        <span
+                          aria-hidden="true"
+                          class={'border-mark ' + mark.side}
+                          style={`--start:${mark.start}%;--size:${mark.size}%`}
+                        ></span>
+                      {/each}
                       <textarea
                         aria-label={i + 1 + ',' + (j + 1)}
                         data-cell={i + ',' + j}
@@ -695,20 +745,30 @@
 
     <aside class="properties" aria-label="Propriétés du tableau">
       <h3>Propriétés du tableau</h3>
+      <label for="border-scope">Appliquer les bordures à</label>
+      <select id="border-scope" bind:value={borderScope}>
+        <option value="cell">Cellule(s) sélectionnée(s)</option>
+        <option value="row">Ligne(s) sélectionnée(s)</option>
+        <option value="column">Colonne(s) sélectionnée(s)</option>
+        <option value="table">Tout le tableau</option>
+      </select>
       <label for="table-style">Bordures</label>
       <select
         id="table-style"
-        value={format.borders}
-        onchange={(e) =>
-          update((draft) => {
-            draft.format.borders = e.currentTarget.value as Format['borders'];
-          })}
+        value={chosenBorder}
+        onchange={(e) => applyBorder(e.currentTarget.value as Format['borders'])}
       >
         <option value="none">Aucune</option>
         <option value="rows">Horizontales</option>
+        <option value="columns">Verticales</option>
         <option value="grid">Grille</option>
-        <option value="booktabs">Booktabs · publication</option>
+        {#if borderScope === 'table'}<option value="booktabs">Booktabs · publication</option>{/if}
       </select>
+      <button onclick={() => applyBorder(chosenBorder)}>Appliquer les bordures</button>
+      <small>
+        Au croisement de deux sélections, le dernier réglage gagne. Traits renforcés = bordures
+        exportées.
+      </small>
       <label for="table-width">Largeur</label>
       <select
         id="table-width"
@@ -928,11 +988,43 @@
     z-index: 1;
   }
   td {
+    position: relative;
     padding: 0;
     vertical-align: middle;
     border: 1px solid var(--line);
     background: var(--paper);
     min-width: 102px;
+  }
+  .border-mark {
+    position: absolute;
+    pointer-events: none;
+    z-index: 1;
+    background: var(--ink);
+    opacity: 0.78;
+  }
+  .border-mark.top,
+  .border-mark.bottom {
+    height: 2px;
+    width: var(--size);
+    left: var(--start);
+  }
+  .border-mark.top {
+    top: 0;
+  }
+  .border-mark.bottom {
+    bottom: 0;
+  }
+  .border-mark.left,
+  .border-mark.right {
+    width: 2px;
+    height: var(--size);
+    top: var(--start);
+  }
+  .border-mark.left {
+    left: 0;
+  }
+  .border-mark.right {
+    right: 0;
   }
   td textarea {
     color: var(--ink);

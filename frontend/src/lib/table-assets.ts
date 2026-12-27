@@ -1,6 +1,10 @@
 import { escapeTex } from './tex-escape';
 
 export type Align = 'l' | 'c' | 'r';
+export type BorderStyle = 'none' | 'grid' | 'rows' | 'columns';
+export type BorderScope = 'table' | 'row' | 'column' | 'cell';
+export type BorderOverride = { style: BorderStyle; revision: number };
+export type BorderEdges = { horizontal: boolean[][]; vertical: boolean[][] };
 export type Cell = {
   content: string;
   bold?: boolean;
@@ -8,10 +12,11 @@ export type Cell = {
   align?: Align;
   rowspan?: number;
   colspan?: number;
+  border?: BorderOverride;
 };
 export type Format = {
   align: Align[];
-  borders: 'none' | 'grid' | 'rows' | 'booktabs';
+  borders: BorderStyle | 'booktabs';
   header: boolean;
   width?: 'natural' | 'linewidth';
   wrap?: boolean;
@@ -146,6 +151,103 @@ export function expandedRange(rows: Cell[][], rect: Range): Range {
   }
   return result;
 }
+const isBorderStyle = (value: unknown): value is BorderStyle =>
+  value === 'none' || value === 'rows' || value === 'columns' || value === 'grid';
+const sameOwner = (a: Position | undefined, b: Position | undefined) =>
+  !!a && !!b && a.r === b.r && a.c === b.c;
+export function applyBorderScope(
+  state: TableState,
+  rect: Range,
+  scope: BorderScope,
+  style: Format['borders'],
+) {
+  const { rows, format } = state;
+  ownerMap(rows);
+  if (scope === 'table') {
+    format.borders = style;
+    for (const row of rows) for (const cell of row) delete cell.border;
+    return;
+  }
+  if (!isBorderStyle(style)) throw Error('Booktabs est un style de publication global.');
+  const target =
+    scope === 'row'
+      ? { ...rect, left: 0, right: present(rows[0]).length - 1 }
+      : scope === 'column'
+        ? { ...rect, top: 0, bottom: rows.length - 1 }
+        : expandedRange(rows, rect);
+  if (
+    target.top < 0 ||
+    target.left < 0 ||
+    target.bottom >= rows.length ||
+    target.right >= present(rows[0]).length ||
+    target.top > target.bottom ||
+    target.left > target.right
+  )
+    throw Error('Sélection hors du tableau.');
+  // The revision travels with a cell during row/column operations. Compacting revisions
+  // keeps ordering exact even after a manually imported file with a huge revision.
+  const revisions = [
+    ...new Set(
+      rows.flatMap((row) => row.flatMap((cell) => (cell.border ? [cell.border.revision] : []))),
+    ),
+  ].sort((a, b) => a - b);
+  const rank = new Map(revisions.map((v, i) => [v, i + 1]));
+  for (const row of rows)
+    for (const cell of row)
+      if (cell.border)
+        cell.border = { ...cell.border, revision: rank.get(cell.border.revision) ?? 0 };
+  const revision = revisions.length + 1;
+  for (let r = target.top; r <= target.bottom; r++)
+    for (let c = target.left; c <= target.right; c++) at(rows, r, c).border = { style, revision };
+}
+export function resolvedBorders(rows: Cell[][], format: Format): BorderEdges {
+  const owners = ownerMap(rows),
+    h = rows.length,
+    w = present(rows[0]).length;
+  const decide = (
+    a: Cell | undefined,
+    b: Cell | undefined,
+    axis: 'horizontal' | 'vertical',
+    fallback: boolean,
+  ) => {
+    const x = a?.border,
+      y = b?.border;
+    const latest = x && y ? (x.revision > y.revision ? x : y) : (x ?? y);
+    if (!latest) return fallback;
+    return latest.style === 'grid' || latest.style === (axis === 'horizontal' ? 'rows' : 'columns');
+  };
+  const horizontal = Array.from({ length: h + 1 }, (_, r) =>
+    Array.from({ length: w }, (_, c) => {
+      if (sameOwner(owners[r - 1]?.[c], owners[r]?.[c])) return false;
+      const base =
+        format.borders === 'grid' ||
+        format.borders === 'rows' ||
+        (format.borders === 'booktabs' && (r === 0 || r === h)) ||
+        (format.header && r === 1);
+      return decide(rows[r - 1]?.[c], rows[r]?.[c], 'horizontal', base);
+    }),
+  );
+  const vertical = Array.from({ length: h }, (_, r) =>
+    Array.from({ length: w + 1 }, (_, c) => {
+      if (sameOwner(owners[r]?.[c - 1], owners[r]?.[c])) return false;
+      return decide(
+        rows[r]?.[c - 1],
+        rows[r]?.[c],
+        'vertical',
+        format.borders === 'grid' || format.borders === 'columns',
+      );
+    }),
+  );
+  return { horizontal, vertical };
+}
+export function transposeBorderStyles(state: TableState) {
+  const swap = (v: Format['borders']) => (v === 'rows' ? 'columns' : v === 'columns' ? 'rows' : v);
+  state.format.borders = swap(state.format.borders);
+  for (const row of state.rows)
+    for (const cell of row)
+      if (cell.border)
+        cell.border = { ...cell.border, style: swap(cell.border.style) as BorderStyle };
+}
 export function mergeWouldLose(rows: Cell[][], rect: Range): boolean {
   for (let r = rect.top; r <= rect.bottom; r++)
     for (let c = rect.left; c <= rect.right; c++) {
@@ -181,7 +283,10 @@ export function mergeCells(rows: Cell[][], rect: Range, combine = false) {
   if (h > 1) merged.rowspan = h;
   if (w > 1) merged.colspan = w;
   for (let r = rect.top; r <= rect.bottom; r++)
-    for (let c = rect.left; c <= rect.right; c++) present(rows[r])[c] = newCell();
+    for (let c = rect.left; c <= rect.right; c++) {
+      const border = at(rows, r, c).border;
+      present(rows[r])[c] = border ? { content: '', border: { ...border } } : newCell();
+    }
   present(rows[rect.top])[rect.left] = merged;
 }
 export function splitCells(rows: Cell[][], rect: Range) {
@@ -366,7 +471,7 @@ function validateFormat(value: unknown, width: number): Format {
     !Array.isArray(value.align) ||
     value.align.length > width ||
     value.align.some((x) => x !== null && x !== undefined && !isAlign(x)) ||
-    !['none', 'rows', 'grid', 'booktabs'].includes(String(value.borders)) ||
+    !['none', 'rows', 'columns', 'grid', 'booktabs'].includes(String(value.borders)) ||
     typeof value.header !== 'boolean' ||
     (value.width !== undefined && value.width !== 'natural' && value.width !== 'linewidth') ||
     (value.wrap !== undefined && typeof value.wrap !== 'boolean') ||
@@ -390,6 +495,11 @@ function validateRows(value: unknown): Cell[][] {
         (item.bold !== undefined && typeof item.bold !== 'boolean') ||
         (item.italic !== undefined && typeof item.italic !== 'boolean') ||
         (item.align !== undefined && !isAlign(item.align)) ||
+        (item.border !== undefined &&
+          (!isRecord(item.border) ||
+            !isBorderStyle(item.border.style) ||
+            !Number.isSafeInteger(item.border.revision) ||
+            Number(item.border.revision) < 1)) ||
         (item.rowspan !== undefined &&
           (!Number.isInteger(item.rowspan) || Number(item.rowspan) < 1)) ||
         (item.colspan !== undefined &&
@@ -432,6 +542,7 @@ const alignCommand: Record<Align, string> = {
 };
 const isAdvanced = (rows: Cell[][], format: Format) =>
   format.borders === 'booktabs' ||
+  format.borders === 'columns' ||
   format.width === 'linewidth' ||
   !!format.wrap ||
   !!format.caption ||
@@ -442,6 +553,7 @@ const isAdvanced = (rows: Cell[][], format: Format) =>
         span(cell.rowspan) > 1 ||
         span(cell.colspan) > 1 ||
         cell.align !== undefined ||
+        cell.border !== undefined ||
         /[\r\n]/.test(cell.content),
     ),
   );
@@ -456,10 +568,14 @@ export function table(name: string, text: string | Cell[][], settings = defaults
   if (!width) throw Error('Tableau vide.');
   const format = validateFormat(settings, width);
   const owners = ownerMap(rows);
+  const scoped = rows.some((row) => row.some((cell) => cell.border !== undefined));
+  const edges = scoped ? resolvedBorders(rows, format) : null;
   const grid = format.borders === 'grid';
+  const verticalOnly = format.borders === 'columns';
   const booktabs = format.borders === 'booktabs';
   const wrap = !!format.wrap;
   const wide = wrap || format.width === 'linewidth';
+  const scopedWide = scoped && wide;
   const caption = (format.caption ?? '').trim();
   const label = (format.label ?? '').trim();
   if (label && !/^[a-zA-Z0-9_:./-]+$/.test(label))
@@ -467,40 +583,68 @@ export function table(name: string, text: string | Cell[][], settings = defaults
   if (label && !caption)
     throw Error('Ajoutez une légende pour que l’étiquette référence un numéro de tableau.');
   const packages = new Set<string>();
-  if (wrap) {
+  if (wrap || scopedWide) {
     packages.add('array');
-    packages.add('tabularx');
+    if (!scoped) packages.add('tabularx');
   }
-  if (booktabs) packages.add('booktabs');
+  if (booktabs && !scoped) packages.add('booktabs');
   const alignAt = (j: number) => format.align[j] ?? 'l';
   const column = (alignment: Align, size: string) =>
     '>{' + alignCommand[alignment] + '\\arraybackslash}' + size;
+  const scopedWidth = (n: number) =>
+    '\\dimexpr(\\linewidth-' +
+    (width + 1) +
+    '\\arrayrulewidth)/' +
+    width +
+    '*' +
+    n +
+    '-2\\tabcolsep\\relax';
+  const baseVertical = !scoped && (grid || verticalOnly);
   const cols = Array.from({ length: width }, (_, j) =>
-    wrap ? column(alignAt(j), 'X') : alignAt(j),
-  ).join(grid ? '|' : '');
-  let spec = grid ? '|' + cols + '|' : cols;
-  if (wide && !wrap) spec = '@{\\extracolsep{\\fill}}' + spec;
-  const environment = wrap ? 'tabularx' : wide ? 'tabular*' : 'tabular';
+    scopedWide
+      ? column(alignAt(j), 'p{' + scopedWidth(1) + '}')
+      : wrap
+        ? column(alignAt(j), 'X')
+        : alignAt(j),
+  ).join(baseVertical ? '|' : '');
+  let spec = baseVertical ? '|' + cols + '|' : cols;
+  if (wide && !wrap && !scopedWide) spec = '@{\\extracolsep{\\fill}}' + spec;
+  const environment = scopedWide ? 'tabular' : wrap ? 'tabularx' : wide ? 'tabular*' : 'tabular';
   const beginning =
-    '\\begin{' + environment + '}' + (wide ? '{\\linewidth}' : '') + '{' + spec + '}';
-  const mergedSpec = (a: Align, n: number) => {
+    '\\begin{' +
+    environment +
+    '}' +
+    (environment === 'tabular' ? '' : '{\\linewidth}') +
+    '{' +
+    spec +
+    '}';
+
+  const mergedSpec = (a: Align, n: number, i?: number, j?: number) => {
+    if (scoped && edges && i !== undefined && j !== undefined) {
+      const cellSpec = scopedWide ? column(a, 'p{' + scopedWidth(n) + '}') : a;
+      return (
+        (edges.vertical[i]?.[j] ? '|' : '') +
+        cellSpec +
+        (j + n === width && edges.vertical[i]?.[j + n] ? '|' : '')
+      );
+    }
     let cellSpec: string = a;
     if (wrap) {
       // Equal X columns share the page. A spanning paragraph recovers interior
       // padding/rules while keeping the exact target width.
       const length =
         '\\dimexpr(\\linewidth' +
-        (grid ? '-' + (width + 1) + '\\arrayrulewidth' : '') +
+        (baseVertical ? '-' + (width + 1) + '\\arrayrulewidth' : '') +
         ')/' +
         width +
         '*' +
         n +
         '-2\\tabcolsep' +
-        (grid && n > 1 ? '+' + (n - 1) + '\\arrayrulewidth' : '') +
+        (baseVertical && n > 1 ? '+' + (n - 1) + '\\arrayrulewidth' : '') +
         '\\relax';
       cellSpec = column(a, 'p{' + length + '}');
     }
-    return grid ? '|' + cellSpec + '|' : cellSpec;
+    return grid || verticalOnly ? '|' + cellSpec + '|' : cellSpec;
   };
   function cellTex(cell: Cell, i: number, j: number) {
     const align = cell.align ?? alignAt(j);
@@ -530,16 +674,21 @@ export function table(name: string, text: string | Cell[][], settings = defaults
         value = '\\makecell[' + align + ']{' + value + '}';
       }
     }
+    if (scopedWide && !wrap) value = '\\mbox{' + value + '}';
     if (span(cell.rowspan) > 1) {
       packages.add('multirow');
       value = '\\multirow{' + span(cell.rowspan) + '}{' + (wrap ? '=' : '*') + '}{' + value + '}';
     }
-    if (span(cell.colspan) > 1 || (cell.align !== undefined && cell.align !== alignAt(j))) {
+    if (
+      scoped ||
+      span(cell.colspan) > 1 ||
+      (cell.align !== undefined && cell.align !== alignAt(j))
+    ) {
       value =
         '\\multicolumn{' +
         span(cell.colspan) +
         '}{' +
-        mergedSpec(align, span(cell.colspan)) +
+        mergedSpec(align, span(cell.colspan), i, j) +
         '}{' +
         value +
         '}';
@@ -561,9 +710,24 @@ export function table(name: string, text: string | Cell[][], settings = defaults
       }
     return ranges.join(' ');
   }
+  const scopedRule = (boundary: number) => {
+    const enabled = edges?.horizontal[boundary] ?? [];
+    if (enabled.length && enabled.every(Boolean)) return '\\hline';
+    const ranges: string[] = [];
+    for (let j = 0; j < enabled.length; j++)
+      if (enabled[j]) {
+        const start = j;
+        while (enabled[j + 1]) j++;
+        ranges.push('\\cline{' + (start + 1) + '-' + (j + 1) + '}');
+      }
+    return ranges.join(' ');
+  };
   const texRows: string[] = [];
   const fullRule = grid || format.borders === 'rows';
-  if (booktabs) texRows.push('\\toprule');
+  if (scoped) {
+    const rule = scopedRule(0);
+    if (rule) texRows.push(rule);
+  } else if (booktabs) texRows.push('\\toprule');
   else if (fullRule) texRows.push('\\hline');
   for (let i = 0; i < rows.length; i++) {
     const values: string[] = [];
@@ -574,21 +738,23 @@ export function table(name: string, text: string | Cell[][], settings = defaults
       if (i === p.r) values.push(cellTex(anchor, i, j));
       else
         values.push(
-          n > 1
-            ? '\\multicolumn{' + n + '}{' + mergedSpec(anchor.align ?? alignAt(j), n) + '}{}'
+          scoped || n > 1
+            ? '\\multicolumn{' + n + '}{' + mergedSpec(anchor.align ?? alignAt(j), n, i, j) + '}{}'
             : '',
         );
       j += n;
     }
     texRows.push(values.join(' & ') + ' \\\\');
-    const rule = fullRule
-      ? rowRule(i, '\\hline', '\\cline')
-      : format.header && i === 0
-        ? rowRule(i, booktabs ? '\\midrule' : '\\hline', booktabs ? '\\cmidrule' : '\\cline')
-        : '';
+    const rule = scoped
+      ? scopedRule(i + 1)
+      : fullRule
+        ? rowRule(i, '\\hline', '\\cline')
+        : format.header && i === 0
+          ? rowRule(i, booktabs ? '\\midrule' : '\\hline', booktabs ? '\\cmidrule' : '\\cline')
+          : '';
     if (rule) texRows.push(rule);
   }
-  if (booktabs) texRows.push('\\bottomrule');
+  if (booktabs && !scoped) texRows.push('\\bottomrule');
   // Reserve enough nominal row height for multirow's explicit line breaks.
   // Scope the adjustment to this table, leaving surrounding tables unchanged.
   const stretch = Math.max(

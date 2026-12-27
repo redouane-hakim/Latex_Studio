@@ -113,3 +113,24 @@ modèle original reste intact et l'atelier signale le format incompatible.
 La pagination et l'import arbitraire de code TeX ne font pas partie de cette
 évolution P0. L'aperçu PDF compilé reste nécessaire pour vérifier les
 dimensions réelles, notamment lorsqu'un mot non sécable dépasse une colonne.
+
+
+### Bordures ciblées (v2)
+
+`format.borders` est le style global (`none`, `rows`, `columns`, `grid` ou
+`booktabs`). Une cellule peut posséder `border: {"style":"grid","revision":3}`.
+Les styles ciblés sont `none`, `rows`, `columns` et `grid`. Booktabs reste un
+style global de publication ; les personnalisations locales utilisent des traits standards.
+
+Sélectionnez la portée **Cellule(s)**, **Ligne(s)**, **Colonne(s)** ou **Tout le tableau**.
+L'application à une zone attribue une révision identique aux cellules de cette zone.
+Quand deux cellules revendiquent la même arête, le réglage de plus grande révision
+s'applique ; il peut aussi supprimer le trait. Aucun trait n'est doublé. L'application
+globale efface les personnalisations locales. Les révisions sont conservées dans le
+JSON, l'historique et les déplacements/duplications de cellules ; les fusions masquent
+les arêtes intérieures sans supprimer leurs réglages si elles sont scindées.
+
+Le code produit utilise `\multicolumn` pour les traits verticaux variables et
+`\cline` pour les segments horizontaux. La grille fine de l'éditeur est un repère ;
+les traits renforcés représentent les bordures à imprimer. Les anciens modèles v1/v2
+sans champ `border` gardent leur rendu.

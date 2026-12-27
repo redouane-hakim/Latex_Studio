@@ -19,7 +19,8 @@ const server = spawn(process.execPath, ["studio/server.mjs"], {
   stdio: ["ignore", "pipe", "inherit"],
 });
 let browser;
-try {
+const onlyWorkshops = process.env.LATEXED_WORKSHOPS_ONLY === "1";
+workshopTest: try {
   const [line] = await Promise.race([
     once(server.stdout, "data"),
     once(server, "exit").then(() => {
@@ -46,6 +47,12 @@ try {
   const editor = page.locator(".cm-content");
   await editor.waitFor();
   assert.match(await editor.innerText(), /Note de recherche/);
+  if (onlyWorkshops) {
+    // This focused mode deliberately excludes package-download/other online regressions.
+    await page.getByRole("button", { name: "Réglages" }).click();
+    await page.getByLabel("Paquets Tectonic").selectOption("offline");
+    await page.getByRole("button", { name: "Réglages" }).click();
+  }
   async function compile() {
     const req = page.waitForResponse(
       (r) => r.url().endsWith("/api/compile_project"),
@@ -181,7 +188,9 @@ try {
   const alignment = tableWorkshop.getByRole("combobox", { name: /Colonne 2/ });
   assert.equal(await alignment.inputValue(), "l");
   await alignment.selectOption("r");
-  await tableWorkshop.getByLabel("Bordures").selectOption("booktabs");
+  await tableWorkshop
+    .getByLabel("Bordures", { exact: true })
+    .selectOption("booktabs");
   await tableWorkshop.getByLabel("En-tête").check();
   await tableWorkshop.getByLabel("1,3", { exact: true }).fill("Unité");
   // Selection and merge must preserve text from the covered cells, with explicit confirmation.
@@ -455,6 +464,68 @@ try {
     0,
   );
   await tableWorkshop.getByLabel("2,1", { exact: true }).fill("Vérification");
+  const styleChoice = tableWorkshop.getByLabel("Bordures", { exact: true });
+  const borderApply = tableWorkshop.getByRole("button", {
+    name: "Appliquer les bordures",
+    exact: true,
+  });
+  const rowHeader = (n) =>
+    tableWorkshop.getByRole("button", {
+      name: "Sélectionner ligne " + n,
+      exact: true,
+    });
+  const colHeader = (n) =>
+    tableWorkshop.getByRole("button", {
+      name: "Sélectionner colonne " + n,
+      exact: true,
+    });
+  const leftMarks = (r, c) =>
+    tableWorkshop
+      .getByLabel(r + "," + c, { exact: true })
+      .locator("xpath=..")
+      .locator(".border-mark.left");
+  await rowHeader(2).click();
+  await styleChoice.selectOption("grid");
+  await borderApply.click();
+  assert.equal(await leftMarks(2, 1).count(), 1);
+  await rowHeader(3).click();
+  await styleChoice.selectOption("rows");
+  assert.equal(await leftMarks(3, 1).count(), 0);
+  await colHeader(1).click();
+  await styleChoice.selectOption("none");
+  assert.equal(await leftMarks(2, 1).count(), 0);
+  assert.equal(await leftMarks(2, 2).count(), 0); // shared edge removed by the newest column command
+  await rowHeader(2).click();
+  await styleChoice.selectOption("grid");
+  assert.equal(await leftMarks(2, 1).count(), 1);
+  assert.equal(await leftMarks(2, 2).count(), 1); // the newest row command wins back the shared edge
+  await colHeader(1).click();
+  await styleChoice.selectOption("none");
+  assert.equal(await leftMarks(2, 1).count(), 0);
+  // The native compiler must render the actual mixed scoped rules, not just UI guides.
+  const scopedResponse = page.waitForResponse(
+    (r) => r.url().endsWith("/api/workshop_preview"),
+    { timeout: 180000 },
+  );
+  await tableWorkshop
+    .getByRole("button", { name: "Compiler l’aperçu", exact: true })
+    .click();
+  const scopedPdf = await (await scopedResponse).json();
+  assert.equal(scopedPdf.success, true, scopedPdf.log);
+  assert.equal(Buffer.from(scopedPdf.pdf).subarray(0, 5).toString(), "%PDF-");
+  assert.match(
+    await tableWorkshop.locator(".workshop-drawer pre").innerText(),
+    /\\cline\{/,
+  );
+  if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
+    await tableWorkshop.locator(".workshop-preview canvas.sheet").waitFor();
+    await page.screenshot({
+      path: path.join(
+        process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR,
+        "scoped-table-borders.png",
+      ),
+    });
+  }
   await tableWorkshop
     .getByRole("button", { name: "Enregistrer", exact: true })
     .click();
@@ -469,6 +540,19 @@ try {
   assert.equal(
     await tableWorkshop.getByLabel("2,1", { exact: true }).inputValue(),
     "Vérification",
+  );
+  assert.equal(await leftMarks(2, 1).count(), 0);
+  assert.equal(await leftMarks(2, 2).count(), 0);
+  const scopedModel = JSON.parse(
+    await readFile(path.join(project, "Tableau", "tableau.tab.json"), "utf8"),
+  );
+  assert.equal(scopedModel.rows[1][0].border.style, "none");
+  assert.ok(
+    scopedModel.rows[1][0].border.revision >
+      scopedModel.rows[1][1].border.revision,
+  );
+  console.log(
+    "OK · bordures par ligne/colonne, priorité chronologique et réouverture",
   );
   await tableWorkshop
     .getByRole("button", { name: "Fermer l’atelier", exact: true })
@@ -571,6 +655,11 @@ try {
   console.log(
     "OK · ateliers dédiés, déplacement TikZ, import d’image et recherche sous le code",
   );
+  if (onlyWorkshops) {
+    assert.deepEqual(errors, []);
+    console.log("OK · recette des ateliers limitée au cache hors ligne");
+    break workshopTest;
+  }
 
   await page.getByRole("button", { name: /^Fichier/ }).click();
   await page
@@ -802,4 +891,4 @@ Page trois
   await rm(data, { recursive: true, force: true });
 }
 // Validate lexical autocomplete in a fresh, isolated Studio as part of the existing Windows workflow.
-await import("./test-completion.mjs");
+if (!onlyWorkshops) await import("./test-completion.mjs");
