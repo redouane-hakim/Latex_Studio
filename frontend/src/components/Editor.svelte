@@ -44,13 +44,20 @@
     table,
     type Shape,
     type Cell,
-    type Format,
-    type Stroke,
     defaults,
     defaultStroke,
-    validLink,
+    loadTable,
+    loadDrawing,
   } from '../lib/assets';
   import InsertMenu from './InsertMenu.svelte';
+  import PdfPreview from './PdfPreview.svelte';
+  import { table as legacyTable, drawing as legacyDrawing } from '../lib/legacy-workshop';
+  import {
+    addDependencies,
+    previewDocument,
+    insertReference,
+    type DependencySet,
+  } from '../lib/workshop';
   import FileTree from './FileTree.svelte';
   import { openSearchPanel, search as searchExtension } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
@@ -63,6 +70,7 @@
     onactive,
     onsaved,
     onlocate,
+    onworkshop,
     log = '',
   }: {
     log?: string;
@@ -71,6 +79,7 @@
     onactive: (file: string) => void;
     onsaved: () => void;
     onlocate: (file: string, line: number) => void;
+    onworkshop: (open: boolean) => void;
   } = $props();
   let mediaFiles = $state<string[]>([]),
     mediaUrl = $state(''),
@@ -83,7 +92,7 @@
   let codeOpen = $state(false),
     findAll = $state(false);
   export function menu(key: string) {
-    if (key === 'code') {
+    if (key === 'code' && !workshopKind) {
       codeOpen = !codeOpen;
     }
   }
@@ -95,6 +104,7 @@
     codeOpen = false;
   }
   async function inspect(name: string) {
+    if (workshopKind && !leaveWorkshop()) return;
     if (/\.(png|jpe?g|pdf)$/i.test(name)) {
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);
       const bytes = await invoke<ArrayBuffer>('media', { name });
@@ -251,6 +261,10 @@
     candidate = undefined;
   }
   export function tool(name: string) {
+    if (workshopKind) {
+      workshopNotice = 'Fermez l’atelier pour utiliser les autres outils.';
+      return;
+    }
     codeOpen = false;
     if (name === 'table' || name === 'draw') {
       begin(name);
@@ -351,7 +365,7 @@
     await pending;
   }
   // A bounded import cache belongs to this editor instance, never another project.
-  const completionSources = new Map<string, Promise<string>>();
+  const completionSources = new SvelteMap<string, Promise<string>>();
   let commandUsage: History = [];
   let historyReady = false;
   async function loadCompletionHistory() {
@@ -445,6 +459,7 @@
     names = all.filter((n) => !n.endsWith('/') && !mediaFiles.includes(n));
   }
   async function open(name: string) {
+    if (workshopKind && !leaveWorkshop()) return;
     await flush();
     const text = await invoke<string>('load', { name });
     room =
@@ -695,6 +710,7 @@
     mode = 'move';
   }
   async function moveEntry() {
+    if (workshopKind) throw Error('Fermez l’atelier avant de déplacer une source.');
     const { name, folder, parent, leaf } = moving;
     const destination = parent + leaf;
     if (!leaf.trim() || /[\\/]/.test(leaf)) throw Error('Choisissez un nom sans séparateur.');
@@ -718,6 +734,7 @@
     await invoke('session_tabs', { main, value: { active, tabs: $state.snapshot(tabs) } });
   }
   async function removeEntry() {
+    if (workshopKind) throw Error('Fermez l’atelier avant de supprimer une source.');
     const { name, folder } = deletion;
     await flush();
     if (name === active) await open(main);
@@ -746,152 +763,319 @@
     await open(fresh);
     fresh = '';
   }
-  type AssetModel = {
-    version: number;
-    name: string;
-    environment?: string;
-    rows?: Cell[][];
-    format?: Format;
-    stroke?: Stroke;
-    arrows?: boolean;
-    library?: string;
-    elements?: (Shape | { type: 'arrow'; from: number; to: number })[];
-    [key: string]: unknown;
-  };
-  let edited = $state<{ base: string; json: string; tex: string | null; model: AssetModel } | null>(
-    null,
-  );
-  let source = $derived.by(() => {
+  type AssetModel = Record<string, unknown>;
+  type Change = { name: string; original: string | null; content: string };
+  type Generated = { model: AssetModel; tex: string; packages: string[]; libraries?: string[] };
+  let workshopKind = $state<'table' | 'draw' | ''>('');
+  let edited = $state<{
+    base: string;
+    json: string;
+    tex: string | null;
+    model: AssetModel;
+    conflict: boolean;
+  } | null>(null);
+  let savedSignature = $state('');
+  let workshopNotice = $state('');
+  let workshopBusy = $state(false);
+  let previewBusy = $state(false);
+  let previewOpen = $state(false);
+  let previewBytes = $state.raw<ArrayBuffer | null>(null);
+  let previewLog = $state('');
+  let previewSignature = $state('');
+  let drawer = $state<'code' | 'diagnostics'>('code');
+  let discardPending = $state(false);
+  let target = $state<{ file: string; from: number; to: number; original: string } | null>(null);
+  function generate(): Generated {
+    if (workshopKind === 'table') return table(asset, rows, format) as Generated;
+    if (workshopKind === 'draw') return drawing(asset, items, arrows, stroke) as Generated;
+    throw Error('Aucun atelier ouvert.');
+  }
+  function signature(result: Generated) {
+    return JSON.stringify([asset, result.model, result.tex]);
+  }
+  const generated = $derived.by(() => {
+    if (!workshopKind) return null;
     try {
-      return mode === 'table'
-        ? table(asset, rows, format).tex
-        : mode === 'draw'
-          ? drawing(asset, items, arrows, stroke).tex
-          : '';
+      return generate();
     } catch {
-      return '';
+      return null;
     }
   });
+  const source = $derived(generated?.tex ?? '');
+  const dirtyWorkshop = $derived(
+    !!workshopKind && (!generated || signature(generated) !== savedSignature),
+  );
+  const previewStale = $derived(
+    !!previewBytes && (!generated || signature(generated) !== previewSignature),
+  );
   let copied = $state('');
   async function copyCode() {
     await navigator.clipboard.writeText(source);
     copied = 'Copié';
     setTimeout(() => (copied = ''), 1500);
   }
-  function begin(kind: string) {
-    edited = null;
+  function setWorkshop(kind: 'table' | 'draw') {
+    workshopKind = kind;
     codeOpen = false;
-
+    mode = '';
+    workshopNotice = '';
+    previewBytes = null;
+    previewOpen = false;
+    previewLog = '';
+    previewSignature = '';
+    drawer = 'code';
+    discardPending = false;
+    if (view) {
+      const { from, to } = view.state.selection.main;
+      target = { file: active, from, to, original: view.state.doc.toString() };
+    }
+    onworkshop(true);
+  }
+  function leaveWorkshop(force = false) {
+    if (!workshopKind) return true;
+    if (workshopBusy || previewBusy) return false;
+    if (dirtyWorkshop && !force) {
+      discardPending = true;
+      workshopNotice =
+        'Modifications non enregistrées. Enregistrez ou abandonnez-les pour fermer l’atelier.';
+      return false;
+    }
+    workshopKind = '';
+    edited = null;
+    target = null;
+    previewBytes = null;
+    previewLog = '';
+    workshopNotice = '';
+    discardPending = false;
+    onworkshop(false);
+    return true;
+  }
+  export function closeWorkshop() {
+    return leaveWorkshop();
+  }
+  export function hasUnsavedWorkshop() {
+    return dirtyWorkshop;
+  }
+  function begin(kind: string) {
+    if (workshopKind && !leaveWorkshop()) return;
+    edited = null;
+    savedSignature = '';
     format = defaults();
     stroke = defaultStroke();
     arrows = true;
     asset = kind === 'table' ? 'tableau' : 'schema';
     rows = table(asset, 'Nom;Valeur\nA;1').model.rows;
     items = [];
-    mode = kind;
+    setWorkshop(kind === 'table' ? 'table' : 'draw');
   }
   async function editAsset(path: string) {
-    const json = await invoke<string>('load', { name: path }),
-      model = JSON.parse(json) as AssetModel;
+    const json = await invoke<string>('load', { name: path });
+    const model = JSON.parse(json) as AssetModel;
     const base = path.replace(/\.(tab|tikz)\.json$/, '');
-    if (model.version !== 1) throw Error('Version du modèle inconnue.');
     const tex = names.includes(base + '.tex')
       ? await invoke<string>('load', { name: base + '.tex' })
       : null;
-    if (path.endsWith('.tab.json')) {
-      if (
-        model.environment !== 'tabular' ||
-        !Array.isArray(model.rows) ||
-        !model.rows[0]?.length ||
-        model.rows.some(
-          (row) =>
-            !Array.isArray(row) ||
-            row.length !== model.rows?.[0]?.length ||
-            row.some((c) => typeof c.content !== 'string' || /[\n]/.test(c.content)),
-        )
-      )
-        throw Error('Ce modèle doit être édité dans la source JSON.');
-      rows = model.rows;
-      format = model.format ?? defaults();
-      mode = 'table';
-    } else {
-      if (
-        model.library !== 'tikz' ||
-        !Array.isArray(model.elements) ||
-        model.elements.some(
-          (e) =>
-            e.type !== 'arrow' &&
-            (!['circle', 'rect'].includes(e.type) ||
-              !Number.isFinite(e.x) ||
-              !Number.isFinite(e.y) ||
-              typeof e.text !== 'string'),
-        )
-      )
-        throw Error('Modèle de dessin non pris en charge.');
-      const shapes = model.elements.filter((e): e is Shape => e.type !== 'arrow');
-      const edges = model.elements.filter((e) => e.type === 'arrow');
-      const style = model.stroke ?? defaultStroke();
-      const manual =
-        edges.length > 0 &&
-        (edges.length !== shapes.length - 1 ||
-          edges.some((e, i) => e.from !== i || e.to !== i + 1));
-      if (manual || (style.links && model.arrows !== false))
-        style.links = edges.map(({ from, to }) => ({ from, to }));
-      if (
-        style.links &&
-        (!Array.isArray(style.links) || style.links.some((link) => !validLink(link, shapes.length)))
-      )
-        throw Error('Liaison invalide.');
-      items = shapes;
-      arrows = model.arrows ?? edges.length > 0;
-      stroke = style;
-      mode = 'draw';
-    }
+    if (model.version !== 1 && model.version !== 2) throw Error('Version du modèle inconnue.');
     asset = base.split('/').pop() ?? '';
-    edited = { base, json, tex, model };
-  }
-  async function insert() {
-    if (!/^[a-zA-Z0-9_-]+$/.test(asset))
-      throw Error('Utilisez des lettres latines, chiffres, tirets ou underscores.');
-    const isTable = mode === 'table',
-      base = (isTable ? 'Tableau/' : 'TikZ/') + asset;
-    const result = isTable ? table(asset, rows, format) : drawing(asset, items, arrows, stroke);
-    if (!isTable) await requirePackage('tikz');
-    const prior = edited?.base === base ? edited : null;
-    const merged = { ...prior?.model, ...result.model };
-    const json = base + (isTable ? '.tab.json' : '.tikz.json'),
-      saved = JSON.stringify(merged, null, 2);
-    await invoke('save', { name: json, original: prior?.json ?? null, content: saved });
-    edited = { base, json: saved, tex: prior?.tex ?? null, model: merged };
-    await invoke('save', {
-      name: base + '.tex',
-      original: prior?.tex ?? null,
-      content: result.tex,
-    });
-    if (!prior && view) {
-      const input = '\\input{' + base + '.tex}';
-      const doc = view.state.doc.toString();
-      const start = /^[ \t]*\\begin\s*\{document\}/m.exec(doc);
-      const end = /^[ \t]*\\end\s*\{document\}/m.exec(doc);
-      const { from, to } = view.state.selection.main;
-      if (
-        start &&
-        end &&
-        start.index < end.index &&
-        (from < start.index + start[0].length || to > end.index)
-      ) {
-        const insert = '\n' + input + '\n';
-        view.dispatch({
-          changes: { from: end.index, insert },
-          selection: { anchor: end.index + insert.length },
-          scrollIntoView: true,
-        });
-      } else view.dispatch(view.state.replaceSelection(input));
+    const isTable = path.endsWith('.tab.json');
+    if (isTable) {
+      const loaded = loadTable(model);
+      rows = loaded.rows;
+      format = loaded.format;
+    } else {
+      const loaded = loadDrawing(model);
+      items = loaded.items;
+      arrows = loaded.arrows;
+      stroke = loaded.stroke;
     }
+    setWorkshop(isTable ? 'table' : 'draw');
+    let baseline: string | null = null;
+    try {
+      if (model.version === 1) {
+        if (isTable)
+          baseline = legacyTable(
+            asset,
+            model.rows as Parameters<typeof legacyTable>[1],
+            model.format as Parameters<typeof legacyTable>[2],
+          ).tex;
+        else {
+          const elements = model.elements as { type: string; from?: number; to?: number }[];
+          const shapes = elements.filter((e) => e.type !== 'arrow') as unknown as Parameters<
+            typeof legacyDrawing
+          >[1];
+          const edges = elements
+            .filter(
+              (e): e is { type: string; from: number; to: number } =>
+                e.type === 'arrow' && typeof e.from === 'number' && typeof e.to === 'number',
+            )
+            .map((e) => ({ from: e.from, to: e.to }));
+          const oldStyle = model.stroke as Parameters<typeof legacyDrawing>[3];
+          const manual =
+            edges.length > 0 &&
+            (edges.length !== shapes.length - 1 ||
+              edges.some((e, i) => e.from !== i || e.to !== i + 1));
+          const style = oldStyle
+            ? { ...oldStyle, ...(manual ? { links: edges } : {}) }
+            : manual
+              ? { direction: '->' as const, weight: 0.6, dashed: false, links: edges }
+              : undefined;
+          baseline = legacyDrawing(
+            asset,
+            shapes,
+            (model.arrows as boolean | undefined) ?? edges.length > 0,
+            style,
+          ).tex;
+        }
+      } else baseline = generate().tex;
+    } catch {
+      /* Unknown legacy extras require Save As, never overwrite. */
+    }
+    const same = (a: string | null, b: string | null) =>
+      a !== null && b !== null && a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
+    const result = generate();
+    const conflict = tex !== null && !same(tex, baseline) && !same(tex, result.tex);
+    edited = { base, json, tex, model, conflict };
+    savedSignature = signature(result);
+    if (conflict)
+      workshopNotice =
+        'Le fichier .tex a été modifié manuellement. Enregistrez sous un autre nom pour le préserver.';
+    if (tex === null) {
+      savedSignature = '';
+      workshopNotice = 'Le fichier .tex est absent. Enregistrez pour le recréer.';
+    }
+  }
+  function baseName() {
+    if (!/^[\p{L}\p{N}_-]{1,80}$/u.test(asset))
+      throw Error('Utilisez des lettres latines, chiffres, tirets ou underscores.');
+    if (edited && edited.base.split('/').pop() === asset) return edited.base;
+    return (workshopKind === 'table' ? 'Tableau/' : 'TikZ/') + asset;
+  }
+  async function workshopAction(fn: () => Promise<void>) {
+    if (workshopBusy || previewBusy) return;
+    workshopBusy = true;
+    workshopNotice = '';
+    try {
+      await fn();
+    } catch (e) {
+      workshopNotice = String(e);
+    } finally {
+      workshopBusy = false;
+    }
+  }
+  async function saveWorkshop(asCopy = false) {
+    if (room) throw Error('Terminez la coédition avant de modifier cet élément.');
     await flush();
+    if (
+      asCopy &&
+      (edited?.base.split('/').pop() === asset ||
+        names.some((n) =>
+          n.startsWith((workshopKind === 'table' ? 'Tableau/' : 'TikZ/') + asset + '.'),
+        ))
+    ) {
+      const stem = asset;
+      let candidate = stem + '-copie',
+        i = 2;
+      const folder = workshopKind === 'table' ? 'Tableau/' : 'TikZ/';
+      while (names.some((n) => n.startsWith(folder + candidate + '.')))
+        candidate = stem + '-copie-' + i++;
+      asset = candidate;
+    }
+    const base = baseName();
+    const result = generate();
+    const prior = edited?.base === base ? edited : null;
+    if (prior?.conflict)
+      throw Error('Le .tex a été modifié manuellement. Choisissez Enregistrer sous.');
+    const merged = { ...edited?.model, ...result.model };
+    const json = JSON.stringify(merged, null, 2);
+    const files: Change[] = [
+      {
+        name: base + (workshopKind === 'table' ? '.tab.json' : '.tikz.json'),
+        original: prior?.json ?? null,
+        content: json,
+      },
+      { name: base + '.tex', original: prior?.tex ?? null, content: result.tex },
+    ];
+    await invoke('workshop_write', { files });
+    edited = { base, json, tex: result.tex, model: merged, conflict: false };
+    savedSignature = signature(result);
+    discardPending = false;
+    workshopNotice = 'Enregistré : ' + base + '.tex';
     await refresh();
-    mode = '';
-    edited = null;
+  }
+  async function insertWorkshop() {
+    if (!edited || dirtyWorkshop || edited.conflict || !target || !edited.tex)
+      throw Error('Enregistrez l’atelier avant de l’insérer.');
+    if (room) throw Error('Terminez la coédition avant d’insérer cet élément.');
+    if (!/\.tex$/i.test(target.file) || target.file === edited.base + '.tex')
+      throw Error('Sélectionnez un autre fichier .tex pour insérer cet élément.');
+    await flush();
+    const deps: DependencySet = generate();
+    const file = target.file;
+    const activeText = await invoke<string>('load', { name: file });
+    if (activeText !== target.original)
+      throw Error(
+        'La source a changé depuis l’ouverture de l’atelier. Fermez puis rouvrez pour actualiser le curseur.',
+      );
+    const masterText = file === main ? activeText : await invoke<string>('load', { name: main });
+    let inserted = insertReference(activeText, edited.base + '.tex', target.from, target.to);
+    const files: Change[] = [];
+    if (file === main) inserted = addDependencies(inserted, deps);
+    else {
+      const updatedMaster = addDependencies(masterText, deps);
+      if (updatedMaster !== masterText)
+        files.push({ name: main, original: masterText, content: updatedMaster });
+    }
+    if (inserted !== activeText)
+      files.push({ name: file, original: activeText, content: inserted });
+    if (files.length) await invoke('workshop_write', { files });
+    if (file === active && view && inserted !== activeText) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: inserted },
+        selection: { anchor: Math.min(inserted.length, target.from) },
+      });
+      clearTimeout(timer);
+      original = inserted;
+      content = inserted;
+      onsaved();
+    }
+    workshopBusy = false;
+    leaveWorkshop(true);
+    await refresh();
+    onopenfile();
+    await tick();
+    view?.focus();
+  }
+  async function compileWorkshop(download = false) {
+    if (previewBusy || workshopBusy) return;
+    previewBusy = true;
+    previewOpen = true;
+    previewLog = '';
+    workshopNotice = '';
+    try {
+      const result = generate();
+      const sig = signature(result);
+      const output = await invoke<{ success: boolean; pdf: number[] | null; log: string }>(
+        'workshop_preview',
+        { tex: previewDocument(result.tex, result), download },
+      );
+      previewLog = output.log;
+      if (output.success && output.pdf) {
+        previewBytes = Uint8Array.from(output.pdf).buffer;
+        previewSignature = sig;
+        workshopNotice = 'Aperçu PDF compilé.';
+      } else {
+        previewBytes = null;
+        drawer = 'diagnostics';
+        workshopNotice = 'La compilation de l’aperçu a échoué.';
+      }
+    } catch (e) {
+      previewLog = String(e);
+      drawer = 'diagnostics';
+      workshopNotice = 'La compilation de l’aperçu a échoué.';
+      previewBytes = null;
+    } finally {
+      previewBusy = false;
+    }
   }
   onMount(() => {
     void act(async () => {
@@ -915,13 +1099,13 @@
 
 <svelte:window
   onbeforeunload={(e) => {
-    if (content !== original) {
+    if (content !== original || dirtyWorkshop) {
       e.preventDefault();
       e.returnValue = '';
     }
   }}
   onfocus={() => {
-    if (active && !busy)
+    if (active && !busy && !workshopKind)
       void act(async () => {
         await refresh();
         if (content === original && (await invoke<string>('load', { name: active })) !== original)
@@ -1225,6 +1409,152 @@
   </div>
 </section>
 
+{#if workshopKind}
+  <section
+    class="workshop-pane"
+    aria-label={workshopKind === 'table' ? 'Atelier Tableau' : 'Atelier TikZ'}
+  >
+    <header class="workshop-heading">
+      <div class="workshop-tabs">
+        <button onclick={() => leaveWorkshop()}>{active}</button>
+        <strong>{workshopKind === 'table' ? 'Tableaux' : 'TikZ'} · {asset}</strong>
+        {#if dirtyWorkshop}<span class="workshop-dirty" title="Modifications non enregistrées">
+            ●
+          </span>{/if}
+      </div>
+      <label>
+        Nom <input
+          aria-label="Nom de l’atelier"
+          bind:value={asset}
+          disabled={workshopBusy || previewBusy}
+        />
+      </label>
+      <button aria-expanded={previewOpen} onclick={() => (previewOpen = !previewOpen)}>
+        {previewOpen ? 'Masquer l’aperçu' : 'Afficher l’aperçu'}
+      </button>
+      <button
+        disabled={!generated || previewBusy || workshopBusy}
+        onclick={() => void compileWorkshop()}
+      >
+        {previewBusy ? 'Compilation…' : 'Compiler l’aperçu'}
+      </button>
+      <button
+        aria-label="Fermer l’atelier"
+        onclick={() => leaveWorkshop()}
+        disabled={workshopBusy || previewBusy}
+      >
+        <Icon name="close" />
+      </button>
+    </header>
+    <div class="workshop-body" class:with-preview={previewOpen}>
+      <div class="workshop-canvas" inert={workshopBusy}>
+        {#if workshopKind === 'table'}<TableEditor bind:rows bind:format />{:else}<TikzEditor
+            bind:items
+            bind:arrows
+            bind:stroke
+          />{/if}
+        <div class="workshop-drawer">
+          <div class="workshop-drawer-tabs" role="tablist" aria-label="Code et diagnostics">
+            <button role="tab" aria-selected={drawer === 'code'} onclick={() => (drawer = 'code')}>
+              Code LaTeX
+            </button>
+            <button
+              role="tab"
+              aria-selected={drawer === 'diagnostics'}
+              onclick={() => (drawer = 'diagnostics')}
+            >
+              Diagnostics
+            </button>
+            {#if drawer === 'code'}<button
+                class="workshop-copy"
+                disabled={!source}
+                onclick={() => void copyCode().catch((e) => (workshopNotice = String(e)))}
+              >
+                {copied || 'Copier le code'}
+              </button>{/if}
+          </div>
+          <pre>{drawer === 'code'
+              ? source || 'Complétez le modèle pour générer le code.'
+              : previewLog || 'Aucun diagnostic. Compilez l’aperçu.'}</pre>
+        </div>
+      </div>
+      {#if previewOpen}<aside class="workshop-preview">
+          <header>
+            <h3>Aperçu compilé isolé</h3>
+          </header>
+          {#if previewStale}<small>
+              Le modèle a changé. Recompilez pour actualiser l’aperçu.
+            </small>{/if}
+          {#if previewBytes}<PdfPreview
+              data={previewBytes}
+              marks={[]}
+              onsource={() => {}}
+            />{:else}<div class="workshop-empty">
+              <Icon name="file" />
+              <p>{previewBusy ? 'Compilation du modèle seul…' : 'Aucun PDF compilé'}</p>
+              <small>
+                Tectonic compile le modèle seul, dans un document article indépendant. Le style du
+                document maître peut différer.
+              </small>
+            </div>{/if}
+          {#if previewLog && !previewBytes && !previewBusy}<button
+              disabled={workshopBusy}
+              onclick={() => void compileWorkshop(true)}
+            >
+              Réessayer avec téléchargement des paquets
+            </button>{/if}
+        </aside>{/if}
+    </div>
+    {#if workshopNotice}<p role="status" class="workshop-status">{workshopNotice}</p>{/if}
+    {#if discardPending}<div class="workshop-discard">
+        <button onclick={() => leaveWorkshop(true)}>Abandonner les modifications</button><button
+          onclick={() => (discardPending = false)}
+        >
+          Continuer l’édition
+        </button>
+      </div>{/if}
+    <footer class="workshop-footer">
+      <span>
+        {workshopKind === 'table'
+          ? (rows[0]?.length ?? 0) + ' colonnes · ' + rows.length + ' lignes'
+          : items.length + ' formes'}
+      </span>
+      <button
+        disabled={!generated || workshopBusy || previewBusy}
+        onclick={() => void workshopAction(() => saveWorkshop(true))}
+      >
+        Enregistrer sous
+      </button>
+      <button
+        disabled={!generated || workshopBusy || previewBusy}
+        onclick={() => void workshopAction(() => saveWorkshop())}
+      >
+        Enregistrer
+      </button>
+      <button
+        class="solid"
+        title={dirtyWorkshop
+          ? 'Enregistrez le modèle avant insertion.'
+          : !target || !/\.tex$/i.test(target.file) || target.file === edited?.base + '.tex'
+            ? 'Sélectionnez un autre fichier .tex pour insérer.'
+            : ''}
+        disabled={!edited ||
+          dirtyWorkshop ||
+          edited.conflict ||
+          !edited.tex ||
+          !target ||
+          !/\.tex$/i.test(target.file) ||
+          target.file === edited.base + '.tex' ||
+          workshopBusy ||
+          previewBusy}
+        onclick={() => void workshopAction(insertWorkshop)}
+      >
+        Insérer dans {target?.file ?? active}
+      </button>
+    </footer>
+  </section>
+{/if}
+
 {#if mode}<dialog
     use:modal
     class="atelier"
@@ -1368,25 +1698,7 @@
               mode = '';
             }}
           />
-        {:else if mode === 'table' || mode === 'draw'}
-          <label>{i18n.t('editor.label8')} <input bind:value={asset} /></label>
-          {#if mode === 'table'}<TableEditor bind:rows bind:format />{:else}<TikzEditor
-              bind:items
-              bind:arrows
-              bind:stroke
-            />{/if}
-          {#if source}<details>
-              <summary>Code LaTeX</summary>
-              <pre>{source}</pre>
-              <button onclick={() => act(copyCode)}>{copied || 'Copier le code'}</button>
-            </details>{/if}
-          <div class="actions">
-            <button class="solid" onclick={() => act(insert)}>
-              {edited ? i18n.t('editor.update') : i18n.t('editor.label16')}
-            </button><button onclick={() => (mode = '')}>
-              {i18n.t('editor.label17')}
-            </button>
-          </div>{/if}
+        {/if}
       {/if}
       {#if notice}<div role="alert" class="editor-alert">{notice}</div>{/if}
     </div>

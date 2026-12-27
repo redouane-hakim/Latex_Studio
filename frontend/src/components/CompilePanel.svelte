@@ -119,6 +119,7 @@
       });
   }
   async function showProjects() {
+    if (workshopOpen && !editor?.closeWorkshop()) return;
     await editor?.flush();
     home = true;
     panel = '';
@@ -154,6 +155,7 @@
   }
   import Editor from './Editor.svelte';
   let editor = $state<Editor>();
+  let workshopOpen = $state(false);
   let revision = $state(0);
   const desktop = isDesktop();
 
@@ -167,7 +169,7 @@
   let automatic = $state(false),
     queued = false;
   function saved() {
-    if (automatic && !opening) {
+    if (automatic && !opening && !workshopOpen) {
       if (activeJob !== null) queued = true;
       else void compile();
     }
@@ -181,7 +183,7 @@
       panel = '';
       closeMenus();
     }
-    if (home) return;
+    if (home || workshopOpen) return;
     if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'm') {
       event.preventDefault();
       openLogs();
@@ -260,7 +262,7 @@
         .catch(() => {});
   }
   async function change(action: () => Promise<ProjectInfo | null>) {
-    if (opening || compiling) return;
+    if (opening || compiling || (workshopOpen && !editor?.closeWorkshop())) return;
     opening = true;
     failure = null;
     try {
@@ -319,6 +321,10 @@
         : getCurrentWindow()
             .onCloseRequested(async (event) => {
               try {
+                if (workshopOpen && !editor?.closeWorkshop()) {
+                  event.preventDefault();
+                  return;
+                }
                 await editor?.flush();
               } catch (e) {
                 event.preventDefault();
@@ -359,7 +365,7 @@
   async function compile(
     online = localStudio && engineChoice === 'tectonic' && policy === 'auto',
   ): Promise<void> {
-    if (compiling || opening || !sourceName) return;
+    if (compiling || opening || !sourceName || workshopOpen) return;
     closeMenus();
     preparing = online;
     progress =
@@ -511,6 +517,7 @@
         </div>{/if}
     </div>
     <button
+      disabled={workshopOpen}
       onclick={() => {
         toSource();
         editor?.menu('code');
@@ -552,7 +559,7 @@
         {i18n.t('compile.cancel')}
       </button>{:else}<button
         class="run"
-        disabled={!sourceName || opening || restoring}
+        disabled={!sourceName || opening || restoring || workshopOpen}
         onclick={() => compile()}
       >
         <Icon name="play" />
@@ -777,6 +784,7 @@
 {#if !home && sourceName}
   <nav class="mobile-switch" aria-label="Panneau actif">
     {#each [['files', 'Fichiers'], ['source', 'Source'], ['pdf', 'PDF']] as item (item[0])}<button
+        disabled={workshopOpen && item[0] === 'pdf'}
         aria-pressed={mobilePane === item[0] && (item[0] !== 'pdf' || previewTab === 'pdf')}
         onclick={() => {
           mobilePane = item[0] ?? 'source';
@@ -786,6 +794,7 @@
         {item[1]}
       </button>{/each}
     <button
+      disabled={workshopOpen}
       aria-pressed={mobilePane === 'pdf' && previewTab === 'lint'}
       onclick={() => {
         if (previewTab === 'lint') mobilePane = 'pdf';
@@ -802,6 +811,7 @@
     style:--source-size={split + 'fr'}
     style:--preview-size={100 - split + 'fr'}
     data-layout={layout}
+    data-workshop={workshopOpen}
     data-mobile={mobilePane}
   >
     {#key revision}<Editor
@@ -811,6 +821,10 @@
           activeFile = file;
         }}
         onopenfile={toSource}
+        onworkshop={(value) => {
+          workshopOpen = value;
+          if (value) toSource();
+        }}
         onsaved={saved}
         onlocate={locate}
         bind:this={editor}

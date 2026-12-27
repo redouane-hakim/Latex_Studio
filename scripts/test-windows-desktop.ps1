@@ -46,4 +46,29 @@ try {
     New-Item -ItemType Directory -Path out -Force | Out-Null
     & $engine -X compile --untrusted --keep-logs --outdir out --synctex --only-cached './rapport final.tex'
     if ($LASTEXITCODE -ne 0 -or !(Test-Path 'out/rapport final.pdf')) { throw 'Offline compilation failed' }
+    # Verify that the *installed* cache, not the source checkout, includes all P0 workshop packages.
+    @'
+\documentclass{article}
+\usepackage{array,tabularx,booktabs,multirow,makecell,tikz}
+\usetikzlibrary{shapes.geometric,arrows.meta}
+\begin{document}
+\noindent\begin{tabularx}{\linewidth}{Xr}
+\toprule
+\makecell[l]{Method\\group} & Value \\
+\midrule
+\multirow{2}{*}{One} & 1 \\
+ & 2 \\
+\bottomrule
+\end{tabularx}
+\begin{center}
+\begin{tikzpicture}
+\node[diamond,draw] (a) {A};
+\node[rectangle,draw] (b) at (2,0) {B};
+\draw[-{Stealth}] (a.east) -- node[above]{Flow} (b.west);
+\end{tikzpicture}
+\end{center}
+\end{document}
+'@ | Set-Content -LiteralPath 'atelier.tex' -Encoding utf8NoBOM
+    & $engine -X compile --untrusted --only-cached --keep-logs --outdir out './atelier.tex'
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path 'out/atelier.pdf')) { throw 'Offline workshop package compilation failed' }
 } finally { Pop-Location }

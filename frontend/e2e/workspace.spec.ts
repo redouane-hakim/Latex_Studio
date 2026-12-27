@@ -36,6 +36,24 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
         case 'save':
           files[name] = String(args.content);
           return;
+        case 'workshop_write': {
+          const entries = args.files as Array<{
+            name: string;
+            original: string | null;
+            content: string;
+          }>;
+          if (entries.some((entry) => (files[entry.name] ?? null) !== entry.original)) {
+            throw Error('Conflit fichier');
+          }
+          for (const entry of entries) files[entry.name] = entry.content;
+          return null;
+        }
+        case 'workshop_preview':
+          return {
+            success: true,
+            pdf: Array.from(Uint8Array.from(atob(sample), (c) => c.charCodeAt(0))),
+            log: '',
+          };
         case 'read_pdf':
           return Uint8Array.from(atob(sample), (c) => c.charCodeAt(0)).buffer;
         case 'compile_project':
@@ -76,7 +94,10 @@ test('ouvre un projet, édite et conserve une ressource avant compilation', asyn
   await expect(page.locator('.cm-content')).toContainText('Introduction');
   await page.getByRole('button', { name: /Outils de rédaction/ }).click();
   await page.getByRole('button', { name: 'Atelier Tableau', exact: true }).click();
-  await page.getByRole('button', { name: 'Créer et insérer' }).click();
+  const workshop = page.getByRole('region', { name: 'Atelier Tableau', exact: true });
+  await workshop.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await workshop.getByRole('button', { name: 'Insérer dans main.tex', exact: true }).click();
+  await expect(workshop).toBeHidden();
   await expect(page.locator('.cm-content')).toContainText('Tableau/tableau.tex');
   await page.getByRole('button', { name: /Compiler/ }).click();
   await expect(page.getByText(/Compilation réussie/)).toBeVisible();

@@ -102,6 +102,16 @@ struct State {
     last_pdf: Option<(JobId, PathBuf)>,
 }
 
+/// Preview is deliberately separate from the main document's source, job and PDF.
+#[derive(Debug, Serialize)]
+pub(crate) struct WorkshopPreview {
+    pub pdf: Option<Vec<u8>>,
+    pub log: String,
+    pub success: bool,
+}
+
+static WORKSHOP_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 62);
+
 /// Service de compilation.
 pub struct CompileService {
     compiler: Arc<dyn Compiler>,
@@ -266,6 +276,66 @@ impl CompileService {
             .map_err(|error| CommandError::new("io", error.to_string()))
     }
 
+    pub(crate) async fn workshop_preview(
+        &self,
+        tex: String,
+        download: bool,
+    ) -> Result<WorkshopPreview, CommandError> {
+        self.project_root().await.map_err(CommandError::internal)?;
+        if tex.is_empty() || tex.len() > 512 * 1024 {
+            return Err(CommandError::internal(
+                "Source d’aperçu invalide ou trop volumineuse",
+            ));
+        }
+        let dir = tempfile::tempdir().map_err(|e| CommandError::internal(e.to_string()))?;
+        let source = dir.path().join("preview.tex");
+        tokio::fs::write(&source, tex)
+            .await
+            .map_err(|e| CommandError::internal(e.to_string()))?;
+        let mut settings = BuildSettings::new(Engine::Tectonic);
+        if download {
+            settings.timeout = std::time::Duration::from_secs(900);
+        } else {
+            settings.args.push("--only-cached".into());
+        }
+        let job = JobId(WORKSHOP_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let output = self
+            .compiler
+            .compile(CompileRequest {
+                job,
+                main_file: source,
+                output_dir: dir.path().to_owned(),
+                settings,
+            })
+            .await?;
+        let succeeded = output.succeeded();
+        let pdf = if succeeded {
+            if let Some(path) = output.pdf {
+                let meta = tokio::fs::metadata(&path)
+                    .await
+                    .map_err(|e| CommandError::internal(e.to_string()))?;
+                if !path.starts_with(dir.path()) || meta.len() == 0 || meta.len() > 16 * 1024 * 1024
+                {
+                    return Err(CommandError::internal("PDF d’aperçu invalide"));
+                }
+                Some(
+                    tokio::fs::read(path)
+                        .await
+                        .map_err(|e| CommandError::internal(e.to_string()))?,
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        Ok(WorkshopPreview {
+            success: pdf.is_some(),
+            pdf,
+            log: output.log,
+        })
+    }
+
     /// Annule une compilation.
     pub async fn cancel(&self, job: u64) -> Result<(), CommandError> {
         Ok(self.compiler.cancel(JobId(job)).await?)
@@ -417,6 +487,59 @@ mod tests {
         async fn cancel(&self, _job: JobId) -> Result<(), CompileError> {
             Ok(())
         }
+    }
+
+    struct WritingCompiler(MockCompiler);
+    #[async_trait]
+    impl Compiler for WritingCompiler {
+        fn id(&self) -> &'static str {
+            "writing-mock"
+        }
+        async fn version(&self) -> Result<String, CompileError> {
+            self.0.version().await
+        }
+        async fn compile(&self, request: CompileRequest) -> Result<CompileOutput, CompileError> {
+            let output = self.0.compile(request).await?;
+            // The basic mock deliberately returns a path but does not create a PDF.
+            if let Some(path) = &output.pdf {
+                std::fs::write(path, b"%PDF-1.4 workshop").unwrap();
+            }
+            Ok(output)
+        }
+        async fn watch(
+            &self,
+            request: CompileRequest,
+        ) -> Result<EventStream<WatchEvent>, CompileError> {
+            self.0.watch(request).await
+        }
+        async fn cancel(&self, job: JobId) -> Result<(), CompileError> {
+            self.0.cancel(job).await
+        }
+    }
+
+    #[tokio::test]
+    async fn workshop_preview_preserves_main_file_and_pdf() {
+        let f = fixture_with(Arc::new(WritingCompiler(MockCompiler::new(
+            MockBehavior::Succeed,
+        ))));
+        f.service.select_source(f.source.clone()).await.unwrap();
+        assert!(f.service.compile(1).await.unwrap().success);
+        let before = f.service.read_pdf(1).await.unwrap();
+        let preview = f
+            .service
+            .workshop_preview("isolated preview".to_owned(), false)
+            .await
+            .unwrap();
+        assert!(preview.success);
+        assert!(preview.pdf.is_some());
+        assert_eq!(f.service.selected_file().await.unwrap(), f.source);
+        assert_eq!(f.service.read_pdf(1).await.unwrap(), before);
+        assert_eq!(std::fs::read_to_string(&f.source).unwrap(), "x");
+        assert!(f
+            .service
+            .workshop_preview(String::new(), false)
+            .await
+            .is_err());
     }
 
     #[tokio::test]

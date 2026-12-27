@@ -69,8 +69,14 @@ try {
   await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Créer un tableau…" }).click();
   const atelier = page.getByRole("dialog");
-  await atelier.getByRole("button", { name: "Colonne", exact: true }).click();
-  const cell = atelier.getByLabel("2,2", { exact: true });
+  const tableWorkshop = page.getByRole("region", {
+    name: "Atelier Tableau",
+    exact: true,
+  });
+  await tableWorkshop
+    .getByRole("button", { name: "Colonne", exact: true })
+    .click();
+  const cell = tableWorkshop.getByLabel("2,2", { exact: true });
   await cell.focus();
   await cell.evaluate((input) => {
     const clipboardData = new DataTransfer();
@@ -84,47 +90,262 @@ try {
     );
   });
   assert.equal(
-    await atelier.getByLabel("3,3", { exact: true }).inputValue(),
+    await tableWorkshop.getByLabel("3,3", { exact: true }).inputValue(),
     "kg",
   );
-  const alignment = atelier.getByRole("combobox", { name: /Colonne 2/ });
+  await tableWorkshop.getByTitle("Ctrl+Z", { exact: true }).click();
+  assert.equal(
+    await tableWorkshop.getByLabel("3,3", { exact: true }).count(),
+    0,
+  );
+  await tableWorkshop.getByTitle("Ctrl+Y", { exact: true }).click();
+  assert.equal(
+    await tableWorkshop.getByLabel("3,3", { exact: true }).inputValue(),
+    "kg",
+  );
+  await tableWorkshop.getByLabel("2,2", { exact: true }).click();
+  const alignment = tableWorkshop.getByRole("combobox", { name: /Colonne 2/ });
   assert.equal(await alignment.inputValue(), "l");
   await alignment.selectOption("r");
-  await atelier.getByLabel("Bordures").selectOption("grid");
-  await atelier.getByLabel("En-tête").check();
-  await atelier.getByLabel("1,3", { exact: true }).fill("Unité");
-  await atelier.getByRole("button", { name: "Créer et insérer" }).click();
-  await atelier.waitFor({ state: "hidden" });
+  await tableWorkshop.getByLabel("Bordures").selectOption("booktabs");
+  await tableWorkshop.getByLabel("En-tête").check();
+  await tableWorkshop.getByLabel("1,3", { exact: true }).fill("Unité");
+  // Selection and merge must preserve text from the covered cells, with explicit confirmation.
+  await tableWorkshop.getByLabel("1,2", { exact: true }).click();
+  await tableWorkshop
+    .getByLabel("1,3", { exact: true })
+    .click({ modifiers: ["Shift"] });
+  await tableWorkshop
+    .getByRole("button", { name: "Fusionner", exact: true })
+    .click();
+  await tableWorkshop
+    .getByRole("button", { name: "Fusionner et conserver les textes" })
+    .click();
+  assert.equal(
+    await tableWorkshop.getByLabel("1,3", { exact: true }).count(),
+    0,
+  );
+  assert.match(
+    await tableWorkshop.getByLabel("1,2", { exact: true }).inputValue(),
+    /Valeur[\s\S]*Unité/,
+  );
+  await tableWorkshop
+    .getByLabel("Largeur", { exact: true })
+    .selectOption("linewidth");
+  await tableWorkshop.getByLabel("Retour à la ligne automatique").check();
+  await tableWorkshop
+    .getByLabel("Légende (caption)")
+    .fill("Mesures pour la recette");
+  await tableWorkshop.getByLabel("Étiquette (label)").fill("tab:recette");
+  const previewTable = page.waitForResponse(
+    (r) => r.url().endsWith("/api/workshop_preview"),
+    { timeout: 180000 },
+  );
+  await tableWorkshop
+    .getByRole("button", { name: "Compiler l’aperçu", exact: true })
+    .click();
+  const tablePreview = await (await previewTable).json();
+  assert.equal(tablePreview.success, true, tablePreview.log);
+  assert.equal(
+    Buffer.from(tablePreview.pdf).subarray(0, 5).toString(),
+    "%PDF-",
+  );
+  if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
+    await tableWorkshop.locator("canvas.sheet").first().waitFor();
+    await page.screenshot({
+      path: path.join(
+        process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR,
+        "table-workshop.png",
+      ),
+    });
+  }
+  await tableWorkshop
+    .getByRole("button", { name: "Enregistrer", exact: true })
+    .click();
+  await tableWorkshop
+    .getByRole("button", { name: "Insérer dans main.tex", exact: true })
+    .click();
+  await tableWorkshop.waitFor({ state: "hidden" });
+
   await page.getByRole("button", { name: "Code" }).click();
   await page.getByRole("button", { name: "Dessiner en TikZ…" }).click();
-  const canvas = atelier.getByRole("button", { name: /Placer une forme/ });
-  await canvas.click({ position: { x: 80, y: 60 } });
-  await canvas.click({ position: { x: 200, y: 100 } });
-  await atelier.getByRole("button", { name: "Déplacer une forme" }).click();
-  await atelier.getByLabel("Forme 1 A").click();
-  await canvas.click({ position: { x: 300, y: 80 } });
-  const shape = atelier.getByLabel("Forme 1 A");
+  const tikzWorkshop = page.getByRole("region", {
+    name: "Atelier TikZ",
+    exact: true,
+  });
+  const canvas = tikzWorkshop.getByTestId("tikz-canvas");
+  const area = await canvas.boundingBox();
+  assert.ok(area && area.width > 300 && area.height > 150);
+  await tikzWorkshop
+    .getByRole("button", { name: "Rectangle", exact: true })
+    .click();
+  await canvas.click({
+    position: { x: area.width * 0.22, y: area.height * 0.36 },
+  });
+  await tikzWorkshop
+    .getByRole("button", { name: "Losange", exact: true })
+    .click();
+  await canvas.click({
+    position: { x: area.width * 0.7, y: area.height * 0.4 },
+  });
+  const shape = tikzWorkshop.getByLabel("Forme 1 A", { exact: true });
+  const second = tikzWorkshop.getByLabel("Forme 2 B", { exact: true });
+  await tikzWorkshop
+    .getByRole("button", { name: "Connecteur", exact: true })
+    .click();
+  await shape.click();
+  await second.click();
+  const edge = tikzWorkshop.getByRole("button", {
+    name: "Connecteur 1 vers 2",
+    exact: true,
+  });
+  await edge.waitFor();
+  await edge.click();
+  await tikzWorkshop.getByLabel("Sens", { exact: true }).selectOption("<->");
+  await tikzWorkshop
+    .getByLabel("Type de flèche", { exact: true })
+    .selectOption("stealth");
+  await tikzWorkshop
+    .getByLabel("Style du trait", { exact: true })
+    .selectOption("dashed");
+  await tikzWorkshop.getByLabel("Libellé", { exact: true }).fill("Flux");
+  await tikzWorkshop.getByLabel("Libellé", { exact: true }).press("Tab");
+  await tikzWorkshop
+    .getByRole("button", { name: "Sélectionner", exact: true })
+    .click();
+  await shape.click();
   const box = await shape.boundingBox();
+  assert.ok(box);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(
-    box.x + box.width / 2 + 60,
-    box.y + box.height / 2 + 40,
+    box.x + box.width / 2 + 40,
+    box.y + box.height / 2 + 20,
+    { steps: 4 },
   );
   await page.mouse.up();
-  assert.ok((await shape.boundingBox()).x > box.x + 40);
-  await atelier.getByLabel("Sens").selectOption("<->");
-  await atelier.getByLabel("Pointillés").check();
-  await atelier.getByText("Code LaTeX").click();
-  assert.match(
-    await atelier.locator("pre").innerText(),
-    /<->,line width=0.6pt,dashed/,
+  assert.ok((await shape.boundingBox()).x > box.x + 20);
+  await tikzWorkshop
+    .getByRole("button", { name: "Annuler", exact: true })
+    .click();
+  assert.ok(Math.abs((await shape.boundingBox()).x - box.x) < 3);
+  await tikzWorkshop
+    .getByRole("button", { name: "Rétablir", exact: true })
+    .click();
+  assert.ok((await shape.boundingBox()).x > box.x + 20);
+  await edge.waitFor(); // the anchored edge survives node movement and undo/redo
+  const previewTikz = page.waitForResponse(
+    (r) => r.url().endsWith("/api/workshop_preview"),
+    { timeout: 180000 },
   );
-  await atelier.getByRole("button", { name: "Créer et insérer" }).click();
-  await atelier.waitFor({ state: "hidden" });
+  await tikzWorkshop
+    .getByRole("button", { name: "Compiler l’aperçu", exact: true })
+    .click();
+  const tikzPreview = await (await previewTikz).json();
+  assert.equal(tikzPreview.success, true, tikzPreview.log);
+  assert.equal(Buffer.from(tikzPreview.pdf).subarray(0, 5).toString(), "%PDF-");
+  if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
+    await tikzWorkshop.locator("canvas.sheet").first().waitFor();
+    await page.screenshot({
+      path: path.join(
+        process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR,
+        "tikz-workshop.png",
+      ),
+    });
+  }
+  await tikzWorkshop
+    .getByRole("button", { name: "Enregistrer", exact: true })
+    .click();
+  await tikzWorkshop
+    .getByRole("button", { name: "Insérer dans main.tex", exact: true })
+    .click();
+  await tikzWorkshop.waitFor({ state: "hidden" });
   const generated = await compile();
   assert.equal(generated.success, true, generated.log);
   console.log("OK · compilation du tableau et du schéma TikZ");
+  const tree = page.getByRole("navigation", { name: "Ouvrir une source" });
+  const project = path.join(data, "Projets", "Mon premier article");
+  const master = await readFile(path.join(project, "main.tex"), "utf8");
+  assert.equal(
+    (master.match(/\\input\{Tableau\/tableau\.tex\}/g) ?? []).length,
+    1,
+  );
+  assert.equal((master.match(/\\input\{TikZ\/schema\.tex\}/g) ?? []).length, 1);
+  assert.equal((master.match(/\\usepackage\{tikz\}/g) ?? []).length, 1);
+  assert.match(master, /\\usepackage\{tabularx\}/);
+  assert.match(master, /\\usetikzlibrary\{shapes\.geometric\}/);
+  // Reopen the structured model, verify merged cells and caption, edit/save and reopen again.
+  await tree
+    .getByRole("button", { name: "Tableau/tableau.tab.json", exact: true })
+    .click();
+  await tableWorkshop.waitFor();
+  assert.equal(
+    await tableWorkshop.getByLabel("Légende (caption)").inputValue(),
+    "Mesures pour la recette",
+  );
+  assert.equal(
+    await tableWorkshop.getByLabel("1,3", { exact: true }).count(),
+    0,
+  );
+  await tableWorkshop.getByLabel("2,1", { exact: true }).fill("Vérification");
+  await tableWorkshop
+    .getByRole("button", { name: "Enregistrer", exact: true })
+    .click();
+  await tableWorkshop.getByText(/Enregistré : Tableau\/tableau.tex/).waitFor();
+  await tableWorkshop
+    .getByRole("button", { name: "Fermer l’atelier", exact: true })
+    .click();
+  await tableWorkshop.waitFor({ state: "hidden" });
+  await tree
+    .getByRole("button", { name: "Tableau/tableau.tab.json", exact: true })
+    .click();
+  assert.equal(
+    await tableWorkshop.getByLabel("2,1", { exact: true }).inputValue(),
+    "Vérification",
+  );
+  await tableWorkshop
+    .getByRole("button", { name: "Fermer l’atelier", exact: true })
+    .click();
+  // An externally modified sidecar must not be overwritten by edit/save; Save As preserves it.
+  const sidecar = path.join(project, "Tableau", "tableau.tex");
+  const amended =
+    (await readFile(sidecar, "utf8")) +
+    "\n% modification manuelle de recette\n";
+  await writeFile(sidecar, amended);
+  await tree
+    .getByRole("button", { name: "Tableau/tableau.tab.json", exact: true })
+    .click();
+  await tableWorkshop.getByText(/modifié manuellement/).waitFor();
+  await tableWorkshop
+    .getByRole("button", { name: "Enregistrer sous", exact: true })
+    .click();
+  await tableWorkshop
+    .getByText(/Enregistré : Tableau\/tableau-copie.tex/)
+    .waitFor();
+  assert.equal(await readFile(sidecar, "utf8"), amended);
+  assert.ok(
+    (
+      await readFile(
+        path.join(project, "Tableau", "tableau-copie.tab.json"),
+        "utf8",
+      )
+    ).includes("Vérification"),
+  );
+  await tableWorkshop
+    .getByRole("button", { name: "Fermer l’atelier", exact: true })
+    .click();
+  await tree
+    .getByRole("button", { name: "TikZ/schema.tikz.json", exact: true })
+    .click();
+  await tikzWorkshop
+    .getByRole("button", { name: "Connecteur 1 vers 2", exact: true })
+    .waitFor();
+  await tikzWorkshop
+    .getByRole("button", { name: "Fermer l’atelier", exact: true })
+    .click();
+  console.log(
+    "OK · ateliers v2 réouverts, dépendances uniques et TeX manuel préservé",
+  );
   const imagePicker = page.waitForEvent("filechooser");
   await page
     .getByRole("button", { name: "Importer des sources LaTeX ou des images" })
@@ -151,7 +372,6 @@ try {
     .getByRole("button", { name: "Importer les 2 fichiers" })
     .click();
   await atelier.waitFor({ state: "hidden" });
-  const tree = page.getByRole("navigation", { name: "Ouvrir une source" });
   await tree.getByRole("button", { name: "figure.png", exact: true }).click();
   await atelier.locator("img").waitFor();
   await atelier.getByRole("button", { name: "Fermer l’atelier" }).click();
