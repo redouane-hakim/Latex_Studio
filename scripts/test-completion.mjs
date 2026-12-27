@@ -75,16 +75,156 @@ try {
     await page.keyboard.type(value);
   };
   const popup = page.locator(".cm-tooltip-autocomplete");
+  const waitForSuffix = (suffix) =>
+    page.waitForFunction(
+      (expected) =>
+        document
+          .querySelector(".cm-content")
+          ?.innerText.trimEnd()
+          .endsWith(expected),
+      suffix,
+    );
+  const assertContrast = async (theme) => {
+    const ratios = await popup.evaluate((el) => {
+      const luminance = (color) => {
+        const channels = color
+          .match(/\d+(?:\.\d+)?/g)
+          ?.slice(0, 3)
+          .map((value) => {
+            const c = Number(value) / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+        if (!channels || channels.length !== 3)
+          throw new Error("Unexpected color: " + color);
+        return (
+          0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        );
+      };
+      const ratio = (fg, bg) => {
+        const a = luminance(fg),
+          b = luminance(bg);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      };
+      const popupBg = getComputedStyle(el).backgroundColor;
+      const row = el.querySelector("li:not([aria-selected])");
+      const selected = el.querySelector("li[aria-selected]");
+      if (!row || !selected)
+        throw new Error(
+          "Completion popup requires selected and ordinary entries",
+        );
+      const selectedBg = getComputedStyle(selected).backgroundColor;
+      return {
+        ordinary: ratio(
+          getComputedStyle(row.querySelector(".cm-completionLabel")).color,
+          popupBg,
+        ),
+        detail: ratio(
+          getComputedStyle(row.querySelector(".cm-completionDetail")).color,
+          popupBg,
+        ),
+        selected: ratio(
+          getComputedStyle(selected.querySelector(".cm-completionLabel")).color,
+          selectedBg,
+        ),
+      };
+    });
+    for (const [kind, ratio] of Object.entries(ratios))
+      assert.ok(
+        ratio >= 4.5,
+        theme + " " + kind + " contrast: " + ratio.toFixed(2),
+      );
+    console.log("OK · " + theme + " autocomplete contrast", ratios);
+  };
+  // Hold the first imported-macro request so Escape cancellation is deterministic,
+  // even on a slow Windows CI runner.
+  let releaseImport;
+  const importGate = new Promise((resolve) => {
+    releaseImport = resolve;
+  });
+  const delayedImport = (request) =>
+    request.url().endsWith("/api/load") &&
+    request.postDataJSON()?.name === "macros.tex";
+  const delayImport = async (route) => {
+    if (delayedImport(route.request())) await importGate;
+    await route.continue();
+  };
+  await page.route("**/api/load", delayImport);
+  const pendingImport = page.waitForRequest(delayedImport);
+  try {
+    await type("\\stud");
+    await pendingImport;
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+  } finally {
+    releaseImport();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  await page.waitForTimeout(1300); // also covers the queued Tab timeout.
+  assert.match(await editor.innerText(), /\n\\stud\s*$/);
+  await popup.waitFor({ state: "hidden" });
+
   await type("\\");
   await popup.waitFor();
-  await page.keyboard.press("Escape");
-  await popup.waitFor({ state: "hidden" });
-  await page.keyboard.type("stud");
-  await popup.getByText("\\studioMacro", { exact: true }).waitFor();
-  await page.keyboard.press("Enter");
-  assert.match(await editor.innerText(), /\\studioMacro\s*$/);
+  await assertContrast("dark");
+  if (process.env.LATEXED_AUTOCOMPLETE_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.LATEXED_AUTOCOMPLETE_SCREENSHOT,
+    });
+  const first = await popup
+    .locator("li[aria-selected] .cm-completionLabel")
+    .innerText();
+  await page.keyboard.press("Tab");
+  await waitForSuffix(first);
+  assert.equal(
+    await editor.evaluate((e) => e === document.activeElement),
+    true,
+  );
+  // A cold or pending import query must not lose focus when Tab precedes its popup.
+  await type("\\stud");
+  await page.keyboard.press("Tab");
+  await waitForSuffix("\\studioMacro");
+  assert.equal(
+    await editor.evaluate((e) => e === document.activeElement),
+    true,
+  );
   await page.keyboard.type("{"); // auto-pairing must not increment an accepted command twice
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await page.getByLabel("Apparence").selectOption("light");
+  await page.waitForFunction(
+    () => document.documentElement.dataset.theme === "light",
+  );
+  await type("\\");
+  await popup.waitFor();
+  await assertContrast("light");
+  await page.keyboard.press("Escape");
+  await popup.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await page.getByLabel("Apparence").selectOption("dark");
+  await page.waitForFunction(
+    () => document.documentElement.dataset.theme === "dark",
+  );
+  await type("plain");
+  await page.keyboard.press("Tab");
+  await page.waitForFunction(() =>
+    /\n[ \t]+plain$/.test(
+      document.querySelector(".cm-content")?.innerText.trimEnd() ?? "",
+    ),
+  );
+  assert.equal(
+    await editor.evaluate((e) => e === document.activeElement),
+    true,
+  );
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForFunction(() =>
+    /\nplain$/.test(
+      document.querySelector(".cm-content")?.innerText.trimEnd() ?? "",
+    ),
+  );
+  await type("\\bet");
+  await popup.getByText("\\beta", { exact: true }).waitFor();
+  await page.keyboard.press("Enter");
+  await waitForSuffix("\\beta");
   await type("\\includegraphics{fig");
   await popup.getByText("figures/example.png", { exact: true }).waitFor();
   await popup.getByText("figures/example.png", { exact: true }).click();
@@ -98,8 +238,12 @@ try {
   await page.keyboard.press("Enter");
   assert.match(await editor.innerText(), /\\input\{TikZ\/schema\.tex\}?\s*$/);
   await type("\\input{Tab");
-  await popup.getByText("Tableau/results.tex", { exact: true }).waitFor();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.waitForFunction(() =>
+    /\\input\{Tableau\/results\.tex\}?\s*$/.test(
+      document.querySelector(".cm-content")?.innerText ?? "",
+    ),
+  );
   assert.match(
     await editor.innerText(),
     /\\input\{Tableau\/results\.tex\}?\s*$/,
@@ -127,7 +271,7 @@ try {
   );
   assert.deepEqual(history2, history);
   console.log(
-    "OK · Studio autocomplete, escaped popup, imported macro, figure/TikZ/table paths, manual usage, browser restart persistence",
+    "OK · Studio autocomplete, contrast, Tab active/pending, Escape, indentation, imported macro, figure/TikZ/table paths, manual usage, browser restart persistence",
   );
 } finally {
   await browser?.close();

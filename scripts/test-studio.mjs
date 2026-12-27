@@ -73,6 +73,80 @@ try {
     name: "Atelier Tableau",
     exact: true,
   });
+  async function checkWorkshopPanels(
+    workshop,
+    inspectorSelector,
+    centerSelector,
+  ) {
+    const inspector = workshop.locator(inspectorSelector);
+    const center = workshop.locator(centerSelector);
+    const drawer = workshop.locator(".workshop-drawer");
+    const handle = workshop.getByRole("button", {
+      name: "Ajuster la hauteur du code",
+    });
+    await inspector.waitFor();
+    await inspector.evaluate((el) => (el.scrollTop = 0));
+    const before = await center.boundingBox();
+    const scrollBefore = await inspector.evaluate((el) => ({
+      top: el.scrollTop,
+      max: el.scrollHeight - el.clientHeight,
+    }));
+    assert.ok(
+      scrollBefore.max > 0,
+      `Inspector must have independent scroll: ${inspectorSelector}`,
+    );
+    const region = await inspector.boundingBox();
+    assert.ok(region && before);
+    await page.mouse.move(
+      region.x + region.width / 2,
+      region.y + region.height / 2,
+    );
+    await page.mouse.wheel(0, 700);
+    await page.waitForFunction(
+      (sel) => (document.querySelector(sel)?.scrollTop ?? 0) > 0,
+      inspectorSelector,
+    );
+    const after = await center.boundingBox();
+    assert.ok(
+      Math.abs(after.y - before.y) < 2 &&
+        Math.abs(after.height - before.height) < 2,
+      "Inspector scroll must not move the middle",
+    );
+    const d1 = await drawer.boundingBox(),
+      h = await handle.boundingBox();
+    assert.ok(d1 && h);
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 - 50, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    assert.ok(
+      (await drawer.boundingBox()).height > d1.height + 30,
+      "Code handle should resize",
+    );
+    await handle.press("ArrowDown");
+    const tall = await center.boundingBox();
+    await workshop
+      .getByRole("button", { name: "Réduire le code", exact: true })
+      .click();
+    assert.equal(await drawer.locator("pre").count(), 0);
+    assert.ok(
+      (await center.boundingBox()).height >= tall.height,
+      "Collapsed code should free vertical space",
+    );
+    await workshop
+      .getByRole("button", { name: "Afficher le code", exact: true })
+      .click();
+    await drawer.locator("pre").waitFor();
+    await handle.dblclick();
+    await inspector.evaluate((el) => (el.scrollTop = 0));
+  }
+  await checkWorkshopPanels(
+    tableWorkshop,
+    ".table-workshop .properties",
+    ".table-workshop .sheet",
+  );
   await tableWorkshop
     .getByRole("button", { name: "Colonne", exact: true })
     .click();
@@ -150,6 +224,43 @@ try {
     Buffer.from(tablePreview.pdf).subarray(0, 5).toString(),
     "%PDF-",
   );
+  async function checkCroppedPreview(workshop) {
+    const preview = workshop.locator(".workshop-preview canvas.sheet");
+    await preview.waitFor();
+    await page.waitForFunction(() => {
+      const c = document.querySelector(".workshop-preview canvas.sheet");
+      return c && c.width > 30 && c.height > 10 && c.width !== 300;
+    });
+    const cropped = await preview.evaluate((c) => ({
+      width: c.width,
+      height: c.height,
+    }));
+    await workshop
+      .getByRole("button", { name: "Page entière", exact: true })
+      .click();
+    await page.waitForFunction(
+      (h) =>
+        document.querySelector(".workshop-preview canvas.sheet").height > h,
+      cropped.height,
+    );
+    const full = await preview.evaluate((c) => ({
+      width: c.width,
+      height: c.height,
+    }));
+    assert.ok(
+      cropped.width * cropped.height < full.width * full.height * 0.8,
+      "Content fit should eliminate blank article margins",
+    );
+    await workshop
+      .getByRole("button", { name: "Contenu", exact: true })
+      .click();
+    await page.waitForFunction(
+      (h) =>
+        document.querySelector(".workshop-preview canvas.sheet").height === h,
+      cropped.height,
+    );
+  }
+  await checkCroppedPreview(tableWorkshop);
   if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
     await tableWorkshop.locator("canvas.sheet").first().waitFor();
     await page.screenshot({
@@ -210,6 +321,61 @@ try {
     .selectOption("dashed");
   await tikzWorkshop.getByLabel("Libellé", { exact: true }).fill("Flux");
   await tikzWorkshop.getByLabel("Libellé", { exact: true }).press("Tab");
+  await checkWorkshopPanels(
+    tikzWorkshop,
+    ".tikz-workshop .inspector",
+    ".tikz-workshop .canvas",
+  );
+  console.log(
+    "OK · inspecteurs indépendants, code redimensionnable et repliable",
+  );
+  const routeType = tikzWorkshop.getByLabel("Type de tracé", { exact: true });
+  const generatedCode = tikzWorkshop.locator(".workshop-drawer pre");
+  await routeType.selectOption("polyline");
+  const waypoint = tikzWorkshop.getByRole("button", {
+    name: "Point du tracé 1",
+    exact: true,
+  });
+  await waypoint.waitFor();
+  const pathBefore = await generatedCode.innerText();
+  const wp = await waypoint.boundingBox();
+  assert.ok(wp);
+  await page.mouse.move(wp.x + wp.width / 2, wp.y + wp.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(wp.x + wp.width / 2, wp.y + wp.height / 2 + 36, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  assert.notEqual(
+    await generatedCode.innerText(),
+    pathBefore,
+    "Waypoint drag must modify generated TikZ",
+  );
+  await routeType.selectOption("orthogonal");
+  await tikzWorkshop
+    .getByRole("button", { name: "Déplacer le coude", exact: true })
+    .waitFor();
+  await routeType.selectOption("curve");
+  const curveHandle = tikzWorkshop.getByRole("button", {
+    name: "Poignée de courbe 1",
+    exact: true,
+  });
+  await curveHandle.waitFor();
+  const curveBefore = await generatedCode.innerText();
+  assert.match(curveBefore, /controls/);
+  const ch = await curveHandle.boundingBox();
+  assert.ok(ch);
+  await page.mouse.move(ch.x + ch.width / 2, ch.y + ch.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(ch.x + ch.width / 2, ch.y + ch.height / 2 - 24, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  assert.notEqual(
+    await generatedCode.innerText(),
+    curveBefore,
+    "Bézier handle drag must modify generated TikZ",
+  );
   await tikzWorkshop
     .getByRole("button", { name: "Sélectionner", exact: true })
     .click();
@@ -244,6 +410,7 @@ try {
   const tikzPreview = await (await previewTikz).json();
   assert.equal(tikzPreview.success, true, tikzPreview.log);
   assert.equal(Buffer.from(tikzPreview.pdf).subarray(0, 5).toString(), "%PDF-");
+  await checkCroppedPreview(tikzWorkshop);
   if (process.env.LATEXED_WORKSHOP_SCREENSHOT_DIR) {
     await tikzWorkshop.locator("canvas.sheet").first().waitFor();
     await page.screenshot({
@@ -340,6 +507,17 @@ try {
   await tikzWorkshop
     .getByRole("button", { name: "Connecteur 1 vers 2", exact: true })
     .waitFor();
+  const persistedEdge = tikzWorkshop.getByRole("button", {
+    name: "Connecteur 1 vers 2",
+    exact: true,
+  });
+  await persistedEdge.press("Enter");
+  assert.equal(
+    await tikzWorkshop
+      .getByLabel("Type de tracé", { exact: true })
+      .inputValue(),
+    "curve",
+  );
   await tikzWorkshop
     .getByRole("button", { name: "Fermer l’atelier", exact: true })
     .click();
