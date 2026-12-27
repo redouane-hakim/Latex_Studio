@@ -82,6 +82,9 @@ describe('lexical LaTeX completion', () => {
     ]);
     expect(complete('\\include{Tik', { names })?.options[0]?.label).toBe('TikZ/diagram');
     expect(complete('\\includegraphics{../', { names })).toBeNull();
+    expect(complete('\\includegraphics{./fig', { names })?.options[0]?.label).toBe(
+      './figures/plot.png',
+    );
     expect(
       complete('\\graphicspath{{figures/}}\n\\includegraphics{pl', { names })?.options[0]?.label,
     ).toBe('plot.png');

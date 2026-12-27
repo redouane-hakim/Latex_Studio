@@ -190,7 +190,9 @@ export function suggestions(opts: {
   if (path) {
     const prefix = path[2]!,
       command = path[1]!;
-    if (prefix && !safePath(prefix.replace(/\/$/, ''))) return null;
+    const dot = prefix.startsWith('./') ? './' : '';
+    const relativePrefix = prefix.slice(dot.length);
+    if (relativePrefix && !safePath(relativePrefix.replace(/\/$/, ''))) return null;
     const extension =
       command === 'includegraphics'
         ? /\.(?:png|jpe?g|pdf|eps|svg)$/i
@@ -226,10 +228,10 @@ export function suggestions(opts: {
             ? name.replace(/\.bib$/i, '')
             : name,
       )
-      .filter((name) => name.toLowerCase().startsWith(prefix.toLowerCase()))
+      .filter((name) => name.toLowerCase().startsWith(relativePrefix.toLowerCase()))
       .sort((a, b) => a.localeCompare(b))
       .slice(0, 40)
-      .map((label) => ({ label, score: 0 }));
+      .map((label) => ({ label: dot + label, score: 0 }));
     const tail = after.match(/^[^{}\n]*/)?.[0] ?? '';
     return {
       kind: 'path',
