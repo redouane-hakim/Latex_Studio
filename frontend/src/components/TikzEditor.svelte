@@ -1039,16 +1039,6 @@
               fill="url(#tikz-grid)"
               pointer-events="none"
             />{/if}
-          {#if !items.length}<text
-              x={pan.x + W / zoom / 2}
-              y={pan.y + H / zoom / 2}
-              text-anchor="middle"
-              fill="#6f7b91"
-              font-size={12 / zoom}
-              pointer-events="none"
-            >
-              Choisissez une forme pour commencer
-            </text>{/if}
           {#each links as link, i (i)}
             {@const a = required(items[link.from])}
             {@const b = required(items[link.to])}
@@ -1338,17 +1328,9 @@
               ? ''
               : 's'}
           </span>
-          <span>
-            {tool === 'connect'
-              ? pendingFrom
-                ? 'Choisissez la destination'
-                : 'Reliez deux objets'
-              : tool === 'select'
-                ? 'Maj + clic : multi-sélection'
-                : tool === 'pan'
-                  ? 'Glissez pour déplacer la vue'
-                  : 'Cliquez pour placer la forme'}
-          </span>
+          {#if tool === 'connect' && pendingFrom}
+            <span>Départ : forme {pendingFrom.index + 1}</span>
+          {/if}
         </div>
       </div>
     </div>
@@ -1650,7 +1632,6 @@
       {:else}
         <div class="help">
           <strong>Aucune sélection</strong>
-          <p>Sélectionnez un objet ou un connecteur.</p>
         </div>
       {/if}
     </aside>

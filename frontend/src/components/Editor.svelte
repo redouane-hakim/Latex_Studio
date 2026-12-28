@@ -1574,8 +1574,8 @@
             </button>
           </div>
           {#if !drawerCollapsed}<pre>{drawer === 'code'
-                ? source || 'Complétez le modèle pour générer le code.'
-                : previewLog || 'Aucun diagnostic. Compilez l’aperçu.'}</pre>{/if}
+                ? source || 'Aucun code généré.'
+                : previewLog || 'Aucun diagnostic.'}</pre>{/if}
         </div>
       </div>
       {#if previewOpen}<aside class="workshop-preview">
@@ -1588,7 +1588,6 @@
             >
               <Icon name="file" />
               <p>{previewBusy ? 'Compilation du modèle seul…' : 'Aucun PDF compilé'}</p>
-              <small> Compilation isolée du document maître. </small>
             </div>{/if}
           {#if previewLog && !previewBytes && !previewBusy}<button
               disabled={workshopBusy}

@@ -144,6 +144,16 @@ workshopTest: try {
     });
     await inspector.waitFor();
     await inspector.evaluate((el) => (el.scrollTop = 0));
+    const originalViewport = page.viewportSize();
+    // The simplified inspector can fit without scrolling at normal height.
+    // Exercise the same independent scroll behavior on a shorter display.
+    if (await inspector.evaluate((el) => el.scrollHeight <= el.clientHeight)) {
+      await page.setViewportSize({
+        width: originalViewport.width,
+        height: 640,
+      });
+      await inspector.evaluate((el) => (el.scrollTop = 0));
+    }
     const before = await center.boundingBox();
     const scrollBefore = await inspector.evaluate((el) => ({
       top: el.scrollTop,
@@ -151,7 +161,7 @@ workshopTest: try {
     }));
     assert.ok(
       scrollBefore.max > 0,
-      `Inspector must have independent scroll: ${inspectorSelector}`,
+      `Inspector must have independent scroll when constrained: ${inspectorSelector}`,
     );
     const region = await inspector.boundingBox();
     assert.ok(region && before);
@@ -170,6 +180,8 @@ workshopTest: try {
         Math.abs(after.height - before.height) < 2,
       "Inspector scroll must not move the middle",
     );
+    await page.setViewportSize(originalViewport);
+    await inspector.evaluate((el) => (el.scrollTop = 0));
     const d1 = await drawer.boundingBox(),
       h = await handle.boundingBox();
     assert.ok(d1 && h);
@@ -243,10 +255,81 @@ workshopTest: try {
     await tableWorkshop.getByLabel("3,3", { exact: true }).inputValue(),
     "kg",
   );
+  const propertyPanel = tableWorkshop.getByRole("complementary", {
+    name: "Propriétés du tableau",
+    exact: true,
+  });
+  assert.equal(await propertyPanel.getByRole("combobox").count(), 1);
+  assert.equal(
+    await propertyPanel.getByRole("combobox", { name: /alignement/i }).count(),
+    0,
+  );
+  assert.equal(
+    await tableWorkshop.getByText(/Maj\+clic : sélectionner/).count(),
+    0,
+  );
+  assert.equal(
+    await tableWorkshop.getByText(/Alt\+Entrée : nouvelle ligne/).count(),
+    0,
+  );
+  assert.equal(
+    await tableWorkshop.getByText(/Ctrl\+V depuis Excel/).count(),
+    0,
+  );
+  const alignment = (name) =>
+    tableWorkshop.getByRole("button", { name: "Aligner " + name, exact: true });
+  const tableCode = () =>
+    tableWorkshop.locator(".workshop-drawer pre").innerText();
+  // An individual cell must not modify the default alignment of the column.
   await tableWorkshop.getByLabel("2,2", { exact: true }).click();
-  const alignment = tableWorkshop.getByRole("combobox", { name: /Colonne 2/ });
-  assert.equal(await alignment.inputValue(), "l");
-  await alignment.selectOption("r");
+  await alignment("Centre").click();
+  assert.match(await tableCode(), /\\multicolumn\{1\}\{c\}\{5\}/);
+  // An entire column selection must update its default and remove stale cell
+  // overrides, keeping the preamble compact (including undo and redo).
+  await tableWorkshop
+    .getByRole("button", { name: "Sélectionner colonne 2", exact: true })
+    .click();
+  for (const a of ["Gauche", "Centre", "Droite"])
+    assert.equal(await alignment(a).getAttribute("aria-pressed"), "false");
+  await alignment("Droite").click();
+  assert.equal(await alignment("Droite").getAttribute("aria-pressed"), "true");
+  const rightColumn = await tableCode();
+  assert.match(rightColumn, /\\begin\{tabular\}\{lrl\}/);
+  assert.doesNotMatch(rightColumn, /\\multicolumn/);
+  for (const r of [1, 2, 3])
+    assert.equal(
+      await tableWorkshop
+        .getByLabel(r + ",2", { exact: true })
+        .evaluate((el) => getComputedStyle(el).textAlign),
+      "right",
+    );
+  await tableWorkshop.getByTitle("Ctrl+Z", { exact: true }).click();
+  assert.match(await tableCode(), /\\multicolumn\{1\}\{c\}\{5\}/);
+  await tableWorkshop.getByTitle("Ctrl+Y", { exact: true }).click();
+  assert.equal(await tableCode(), rightColumn);
+  // Multi-column alignment is compact; row alignment stays local.
+  await tableWorkshop
+    .getByRole("button", { name: "Sélectionner colonne 2", exact: true })
+    .click();
+  await tableWorkshop
+    .getByRole("button", { name: "Sélectionner colonne 3", exact: true })
+    .click({ modifiers: ["Shift"] });
+  await alignment("Centre").click();
+  assert.match(await tableCode(), /\\begin\{tabular\}\{lcc\}/);
+  assert.doesNotMatch(await tableCode(), /\\multicolumn/);
+  await tableWorkshop.getByTitle("Ctrl+Z", { exact: true }).click();
+  assert.equal(await tableCode(), rightColumn);
+  await tableWorkshop
+    .getByRole("button", { name: "Sélectionner ligne 1", exact: true })
+    .click();
+  await alignment("Centre").click();
+  assert.match(await tableCode(), /\\begin\{tabular\}\{lrl\}/);
+  assert.match(await tableCode(), /\\multicolumn\{1\}\{c\}/);
+  await tableWorkshop.getByTitle("Ctrl+Z", { exact: true }).click();
+  assert.equal(await tableCode(), rightColumn);
+  console.log(
+    "OK · inspecteur Tableau global, alignement de sélection compact et annulable",
+  );
   async function chooseBorder(name) {
     await tableWorkshop
       .getByRole("button", { name: "Choisir le style de bordure", exact: true })
@@ -524,6 +607,24 @@ workshopTest: try {
     name: "Atelier TikZ",
     exact: true,
   });
+  assert.equal(
+    await tikzWorkshop
+      .getByText("Sélectionnez un objet ou un connecteur.", { exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await tikzWorkshop
+      .getByText("Choisissez une forme pour commencer", { exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await tikzWorkshop
+      .getByText("Maj + clic : multi-sélection", { exact: true })
+      .count(),
+    0,
+  );
   const canvas = tikzWorkshop.getByTestId("tikz-canvas");
   const area = await canvas.boundingBox();
   assert.ok(area && area.width > 300 && area.height > 150);
@@ -541,6 +642,18 @@ workshopTest: try {
   });
   const shape = tikzWorkshop.getByLabel("Forme 1 A", { exact: true });
   const second = tikzWorkshop.getByLabel("Forme 2 B", { exact: true });
+  const tikzProps = tikzWorkshop.getByRole("complementary", {
+    name: "Propriétés du dessin",
+    exact: true,
+  });
+  assert.equal(
+    await tikzProps.getByLabel("Forme", { exact: true }).inputValue(),
+    "diamond",
+  );
+  assert.equal(
+    await tikzProps.getByLabel("Texte", { exact: true }).inputValue(),
+    "B",
+  );
   await tikzWorkshop
     .getByRole("button", { name: "Connecteur", exact: true })
     .click();

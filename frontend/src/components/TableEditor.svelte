@@ -146,6 +146,18 @@
   );
   const canApply = $derived(borderChoice !== 'booktabs' || borderScope === 'table');
   let cell = $derived(rows[active.r]?.[active.c]);
+  const selectionAlignment = $derived.by((): Align | null => {
+    let common: Align | undefined;
+    for (let r = selected.top; r <= selected.bottom; r++)
+      for (let c = selected.left; c <= selected.right; c++) {
+        const owner = owners[r]?.[c];
+        if (!owner) continue;
+        const alignment = rows[owner.r]?.[owner.c]?.align ?? format.align[owner.c] ?? 'l';
+        if (common !== undefined && alignment !== common) return null;
+        common = alignment;
+      }
+    return common ?? null;
+  });
   let includesMerged = $derived.by(() =>
     rows.some((row, r) =>
       row.some(
@@ -347,21 +359,20 @@
     );
   }
   function alignSelection(value: Align) {
-    update((draft) =>
-      eachSelected(draft, (item) => {
-        item.align = value;
-      }),
-    );
-  }
-  function alignColumn(value: Align) {
     update((draft) => {
-      draft.format.align = Array.from({ length: width }, (_, i) => draft.format.align[i] ?? 'l');
-      draft.format.align[active.c] = value;
-      // A column command should not leave conflicting cell overrides in that column.
-      for (const row of draft.rows) {
-        const item = row[active.c];
-        if (item) delete item.align;
+      // An entire column (or table) can use the LaTeX column specification
+      // rather than repeating an alignment override on every cell.
+      if (selected.top === 0 && selected.bottom === draft.rows.length - 1) {
+        for (let c = selected.left; c <= selected.right; c++) {
+          if ((draft.format.align[c] ?? 'l') === value) continue;
+          while (draft.format.align.length <= c) draft.format.align.push('l');
+          draft.format.align[c] = value;
+        }
       }
+      eachSelected(draft, (item, _r, c) => {
+        if ((draft.format.align[c] ?? 'l') === value) delete item.align;
+        else item.align = value;
+      });
     });
   }
   function clearSelection() {
@@ -684,7 +695,7 @@
         <button
           title={'Aligner ' + option[1]}
           aria-label={'Aligner ' + option[1]}
-          aria-pressed={(cell?.align ?? format.align[active.c] ?? 'l') === option[0]}
+          aria-pressed={selectionAlignment === option[0]}
           onclick={() => alignSelection(option[0] as Align)}
         >
           <svg
@@ -798,8 +809,7 @@
             )}{selected.bottom + 1}{/if}
         </span>
         <small>
-          {selectedCount} cellule{selectedCount > 1 ? 's' : ''} · {scopeLabel} · Maj+clic : sélectionner
-          · Alt+Entrée : nouvelle ligne
+          {selectedCount} cellule{selectedCount > 1 ? 's' : ''} · {scopeLabel}
         </small>
       </div>
       <div class="grid" bind:this={wrapper}>
@@ -896,7 +906,6 @@
         <span>
           {width} colonne{width > 1 ? 's' : ''} · {rows.length} ligne{rows.length > 1 ? 's' : ''}
         </span>
-        <span>Ctrl+V depuis Excel ou Sheets</span>
       </div>
     </div>
 
@@ -938,16 +947,6 @@
             })}
         /> En-tête
       </label>
-      <label for="column-alignment">Colonne {active.c + 1} · alignement</label>
-      <select
-        id="column-alignment"
-        value={format.align[active.c] ?? 'l'}
-        onchange={(e) => alignColumn(e.currentTarget.value as Align)}
-      >
-        <option value="l">Gauche</option><option value="c">Centre</option><option value="r">
-          Droite
-        </option>
-      </select>
       <hr />
       <label for="table-caption">Légende (caption)</label>
       <input
@@ -973,9 +972,6 @@
           Paquets requis : {required.packages.join(', ')}
         </small>{/if}
       {#if required.error}<p role="alert">{required.error}</p>{/if}
-      {#if !format.wrap}<small>
-          Si le tableau déborde de la page, activez la largeur du texte et le retour à la ligne.
-        </small>{/if}
     </aside>
   </div>
   {#if message}<p class="table-message" role="status">{message}</p>{/if}
