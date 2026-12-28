@@ -403,3 +403,5 @@ Page trois
   server.kill();
   await rm(data, { recursive: true, force: true });
 }
+// Validate lexical autocomplete in a fresh, isolated Studio as part of the existing Windows workflow.
+await import("./test-completion.mjs");

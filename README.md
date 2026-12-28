@@ -31,6 +31,13 @@ bash scripts/start-windows.sh
 
 La première vérifie les exécutables inclus et l’intégrité des polices et de ChkTeX. Pour installer les extensions facultatives Texlab, Wasmtime et Pandoc, utilisez `bash scripts/install-windows.sh --complet` avec Internet et WinGet. Vous pouvez aussi ouvrir directement une source avec `bash scripts/start-windows.sh "/c/Mes Documents/Article/main.tex"`.
 
+## Autocomplétion LaTeX locale
+
+- Tapez une barre oblique inverse suivie des premières lettres d'une commande. Utilisez les flèches, Entrée ou Tab pour choisir une proposition, Échap pour fermer la liste, ou Ctrl+Espace pour la rouvrir.
+- Les commandes connues et les macros définies dans les sources du document maître, du fichier en cours et de leurs imports locaux (.tex, .sty, .cls, .tikz) sont proposées. Les fichiers non enregistrés sont pris en compte dans l'éditeur actif.
+- Dans les arguments de `\includegraphics{...` et `\input{...`, saisissez le début du chemin d'une image, d'un schéma TikZ ou d'un tableau LaTeX. Les suggestions utilisent les chemins relatifs à la racine du projet (ainsi que les dossiers de `\graphicspath` déclarés dans la source active) et n'incluent pas les modèles JSON des ateliers. Les chemins dynamiques construits par des macros LaTeX ne sont pas interprétés.
+- Le classement lexical favorise le contexte récent, la fréquence et la date d'utilisation. Au plus 256 noms de commandes (pas le texte des documents) sont mémorisés localement. Aucun modèle ni connexion Internet ne sont nécessaires. Une commande personnalisée utilisée dans un autre projet n'apparaît pas si elle n'est pas définie dans le projet actuel.
+
 ## Vérifier un document
 
 **Outils** ouvre un menu dans la barre supérieure, à côté de **Fichier** et **Code**. La section **Outils sur ce poste** affiche les versions détectées à chaque ouverture. **Actualiser** relance la détection après installation. Pour que le studio voie un changement du PATH Windows, fermez sa console et relancez-le.

@@ -10,6 +10,7 @@ import { folderSettings, writeSettings } from "./folder-settings.mjs";
 import { fontEnvironment } from "./fonts.mjs";
 import { checkBinary, latexLint } from "./lint.mjs";
 import { models, assist } from "./assistant.mjs";
+import { completionHistory } from "./completion-history.mjs";
 import { Builds, command } from "./build.mjs";
 import { importZip, exportZip } from "./archive.mjs";
 
@@ -80,6 +81,7 @@ const builds = new Builds(
   ),
   projects = new Map();
 const recentFile = path.join(data, "recent.json");
+const commandHistory = completionHistory(path.join(data, "completion-history.json"));
 let recent = await fs
   .readFile(recentFile, "utf8")
   .then(JSON.parse)
@@ -355,6 +357,10 @@ async function handle(cmd, a, p) {
       return folderSettings(p);
     case "save_project_settings":
       return writeSettings(p, a.value);
+    case "completion_history":
+      return commandHistory.read();
+    case "completion_record":
+      return commandHistory.record(a.command);
     case "tree":
       return p.files(true);
     case "create_folder":

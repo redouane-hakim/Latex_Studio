@@ -12,7 +12,7 @@
     "tauri": "tauri",
     "check": "npm --workspace frontend run check",
     "lint": "npm --workspace frontend run lint",
-    "test": "npm --workspace frontend run test",
+    "test": "npm --workspace frontend run test && node --test studio/completion-history.test.mjs",
     "format": "npm --workspace frontend run format",
     "partager": "node scripts/collaboration.mjs",
     "build:room": "rolldown studio/room-source.mjs --platform node --format esm --file studio/vendor/room.mjs",
