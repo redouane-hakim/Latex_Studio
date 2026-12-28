@@ -215,9 +215,11 @@
               de la grille servent de guides, les traits renforcés sont exportés.
             </li>
             <li>
-              Dans les propriétés, choisissez l’alignement, la largeur, le retour à la ligne, la
-              légende et le label. Booktabs est un style global ; les bordures locales le remplacent
-              par des traits classiques.
+              Sélectionnez une cellule, une ligne ou une ou plusieurs colonnes, puis utilisez les
+              boutons d’alignement en haut. Le panneau de droite contient les propriétés générales :
+              largeur, retour à la ligne automatique, en-tête, légende et étiquette. Si le tableau
+              déborde de la page, essayez la largeur du texte et le retour à la ligne. Booktabs est
+              un style global ; les bordures locales le remplacent par des traits classiques.
             </li>
           </ol>
           <h2>Raccourcis de la grille</h2>
