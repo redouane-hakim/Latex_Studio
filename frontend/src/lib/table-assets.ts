@@ -1,0 +1,634 @@
+import { escapeTex } from './tex-escape';
+
+export type Align = 'l' | 'c' | 'r';
+export type Cell = {
+  content: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: Align;
+  rowspan?: number;
+  colspan?: number;
+};
+export type Format = {
+  align: Align[];
+  borders: 'none' | 'grid' | 'rows' | 'booktabs';
+  header: boolean;
+  width?: 'natural' | 'linewidth';
+  wrap?: boolean;
+  caption?: string;
+  label?: string;
+};
+export type Position = { r: number; c: number };
+export type Range = { top: number; left: number; bottom: number; right: number };
+export type TableState = { rows: Cell[][]; format: Format };
+export type TableModel = TableState & {
+  version: 1 | 2;
+  name: string;
+  environment: 'tabular' | 'tabularx' | 'tabular*';
+  packages?: string[];
+};
+
+const MAX_ROWS = 500;
+const MAX_COLUMNS = 100;
+const MAX_CELLS = 5000;
+const MAX_DATA = 1_000_000;
+const newCell = (): Cell => ({ content: '' });
+const isAlign = (value: unknown): value is Align => value === 'l' || value === 'c' || value === 'r';
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const span = (value: number | undefined) => value ?? 1;
+export function defaults(): Format {
+  return { align: [], borders: 'none', header: false };
+}
+export function copyTable(rows: Cell[][], format: Format): TableState {
+  return JSON.parse(JSON.stringify({ rows, format })) as TableState;
+}
+function checkBounds(rows: number, cols: number) {
+  if (
+    !Number.isInteger(rows) ||
+    !Number.isInteger(cols) ||
+    rows < 1 ||
+    cols < 1 ||
+    rows > MAX_ROWS ||
+    cols > MAX_COLUMNS ||
+    rows * cols > MAX_CELLS
+  ) {
+    throw Error('Tableau trop grand ou vide (500 lignes, 100 colonnes, 5 000 cellules maximum).');
+  }
+}
+function present<T>(value: T | undefined): T {
+  if (value === undefined) throw Error('Indice hors du tableau.');
+  return value;
+}
+function at(rows: Cell[][], r: number, c: number): Cell {
+  const cell = rows[r]?.[c];
+  if (!cell) throw Error('Cellule inexistante.');
+  return cell;
+}
+export function range(a: Position, b: Position = a): Range {
+  return {
+    top: Math.min(a.r, b.r),
+    bottom: Math.max(a.r, b.r),
+    left: Math.min(a.c, b.c),
+    right: Math.max(a.c, b.c),
+  };
+}
+export function inRange(rect: Range, r: number, c: number) {
+  return r >= rect.top && r <= rect.bottom && c >= rect.left && c <= rect.right;
+}
+export function ownerMap(rows: Cell[][]): Position[][] {
+  const width = rows[0]?.length ?? 0;
+  checkBounds(rows.length, width);
+  if (rows.some((row) => row.length !== width))
+    throw Error('Vérifiez le nombre de colonnes de chaque ligne.');
+  const occupied: (Position | undefined)[][] = Array.from({ length: rows.length }, () =>
+    Array(width).fill(undefined),
+  );
+  for (let r = 0; r < rows.length; r++) {
+    for (let c = 0; c < width; c++) {
+      const cell = at(rows, r, c);
+      if (typeof cell.content !== 'string') throw Error('Contenu de cellule invalide.');
+      const h = span(cell.rowspan),
+        w = span(cell.colspan);
+      if (
+        !Number.isInteger(h) ||
+        !Number.isInteger(w) ||
+        h < 1 ||
+        w < 1 ||
+        r + h > rows.length ||
+        c + w > width
+      )
+        throw Error('Fusion hors du tableau.');
+      if (occupied[r]?.[c]) {
+        if (h !== 1 || w !== 1 || cell.content !== '' || cell.bold || cell.italic || cell.align)
+          throw Error('Une fusion recouvre une cellule non vide ou déjà fusionnée.');
+        continue;
+      }
+      for (let i = r; i < r + h; i++) {
+        for (let j = c; j < c + w; j++) {
+          const line = present(occupied[i]);
+          if (line[j]) throw Error('Des cellules fusionnées se chevauchent.');
+          line[j] = { r, c };
+        }
+      }
+    }
+  }
+  return occupied as Position[][];
+}
+export function expandedRange(rows: Cell[][], rect: Range): Range {
+  const owners = ownerMap(rows);
+  const result = { ...rect };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let r = result.top; r <= result.bottom; r++) {
+      for (let c = result.left; c <= result.right; c++) {
+        const p = owners[r]?.[c];
+        if (!p) throw Error('Sélection hors du tableau.');
+        const cell = at(rows, p.r, p.c);
+        const next = {
+          top: Math.min(result.top, p.r),
+          left: Math.min(result.left, p.c),
+          bottom: Math.max(result.bottom, p.r + span(cell.rowspan) - 1),
+          right: Math.max(result.right, p.c + span(cell.colspan) - 1),
+        };
+        if (
+          next.top !== result.top ||
+          next.left !== result.left ||
+          next.bottom !== result.bottom ||
+          next.right !== result.right
+        ) {
+          Object.assign(result, next);
+          changed = true;
+        }
+      }
+    }
+  }
+  return result;
+}
+export function mergeWouldLose(rows: Cell[][], rect: Range): boolean {
+  for (let r = rect.top; r <= rect.bottom; r++)
+    for (let c = rect.left; c <= rect.right; c++) {
+      const cell = at(rows, r, c);
+      if (span(cell.rowspan) > 1 || span(cell.colspan) > 1)
+        throw Error('Scindez les cellules fusionnées avant de fusionner à nouveau.');
+      if (
+        (r !== rect.top || c !== rect.left) &&
+        (cell.content !== '' || cell.bold || cell.italic || cell.align)
+      )
+        return true;
+    }
+  return false;
+}
+export function mergeCells(rows: Cell[][], rect: Range, combine = false) {
+  if (rect.top === rect.bottom && rect.left === rect.right)
+    throw Error('Sélectionnez plusieurs cellules.');
+  ownerMap(rows);
+  if (mergeWouldLose(rows, rect) && !combine)
+    throw Error('La fusion de cellules non vides nécessite une confirmation.');
+  const anchor = at(rows, rect.top, rect.left);
+  const values: string[] = [];
+  for (let r = rect.top; r <= rect.bottom; r++)
+    for (let c = rect.left; c <= rect.right; c++) {
+      const cell = at(rows, r, c);
+      if (span(cell.rowspan) > 1 || span(cell.colspan) > 1)
+        throw Error('Scindez les cellules fusionnées avant de fusionner à nouveau.');
+      if (cell.content !== '') values.push(cell.content);
+    }
+  const merged: Cell = { ...anchor, content: values.join('\n') };
+  const h = rect.bottom - rect.top + 1,
+    w = rect.right - rect.left + 1;
+  if (h > 1) merged.rowspan = h;
+  if (w > 1) merged.colspan = w;
+  for (let r = rect.top; r <= rect.bottom; r++)
+    for (let c = rect.left; c <= rect.right; c++) present(rows[r])[c] = newCell();
+  present(rows[rect.top])[rect.left] = merged;
+}
+export function splitCells(rows: Cell[][], rect: Range) {
+  const expanded = expandedRange(rows, rect);
+  for (let r = expanded.top; r <= expanded.bottom; r++)
+    for (let c = expanded.left; c <= expanded.right; c++) {
+      const cell = at(rows, r, c);
+      delete cell.rowspan;
+      delete cell.colspan;
+    }
+}
+type Delimiter = '\t' | ';' | ',';
+export function detectDelimiter(text: string): Delimiter {
+  const counts: Record<Delimiter, number> = { '\t': 0, ';': 0, ',': 0 };
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') i++;
+      else quoted = !quoted;
+    } else if (!quoted) {
+      if (ch === '\n' || ch === '\r') break;
+      if (ch === '\t' || ch === ';' || ch === ',') counts[ch]++;
+    }
+  }
+  // TSV takes precedence for spreadsheets, semicolon for European CSV.
+  if (counts['\t']) return '\t';
+  return counts[';'] >= counts[','] ? ';' : ',';
+}
+export function parseDelimited(raw: string, delimiter?: Delimiter): string[][] {
+  if (raw.length > MAX_DATA) throw Error('Fichier ou collage trop grand (1 Mo maximum).');
+  const input = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (!input.length) throw Error('Aucune donnée à importer.');
+  const sep = delimiter ?? detectDelimiter(input);
+  const matrix: string[][] = [];
+  let row: string[] = [],
+    value = '',
+    quoted = false,
+    closed = false;
+  const add = () => {
+    row.push(value);
+    value = '';
+    closed = false;
+  };
+  const endRow = () => {
+    add();
+    matrix.push(row);
+    row = [];
+    if (matrix.length > MAX_ROWS || present(matrix[matrix.length - 1]).length > MAX_COLUMNS)
+      throw Error('Tableau trop grand.');
+  };
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charAt(i);
+    if (quoted) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          value += '"';
+          i++;
+        } else {
+          quoted = false;
+          closed = true;
+        }
+      } else value += ch;
+    } else if (ch === sep) add();
+    else if (ch === '\n') endRow();
+    else if (closed) throw Error('Caractère inattendu après une cellule entre guillemets.');
+    else if (ch === '"' && value === '') quoted = true;
+    else value += ch;
+    if (row.length >= MAX_COLUMNS) throw Error('Trop de colonnes.');
+  }
+  if (quoted) throw Error('Guillemets non fermés.');
+  if (!input.endsWith('\n') || row.length || value || closed) endRow();
+  const width = matrix[0]?.length ?? 0;
+  checkBounds(matrix.length, width);
+  if (matrix.some((line) => line.length !== width))
+    throw Error('Les lignes importées ont des nombres de colonnes différents.');
+  return matrix;
+}
+export function pasteCells(rows: Cell[][], start: Position, block: string[][]) {
+  ownerMap(rows);
+  const w = block[0]?.length ?? 0;
+  checkBounds(block.length, w);
+  if (
+    start.r < 0 ||
+    start.c < 0 ||
+    !Number.isInteger(start.r) ||
+    !Number.isInteger(start.c) ||
+    block.some((row) => row.length !== w)
+  )
+    throw Error('Zone de collage invalide.');
+  const targetRows = Math.max(rows.length, start.r + block.length);
+  const targetCols = Math.max(rows[0]?.length ?? 0, start.c + w);
+  checkBounds(targetRows, targetCols);
+  const owners = ownerMap(rows);
+  for (let i = 0; i < block.length; i++)
+    for (let j = 0; j < w; j++) {
+      const r = start.r + i,
+        c = start.c + j;
+      const owner = owners[r]?.[c];
+      if (owner) {
+        const existing = at(rows, owner.r, owner.c);
+        if (span(existing.rowspan) > 1 || span(existing.colspan) > 1)
+          throw Error('Scindez les cellules fusionnées dans la zone de collage.');
+      }
+    }
+  for (const row of rows) while (row.length < targetCols) row.push(newCell());
+  while (rows.length < targetRows) rows.push(Array.from({ length: targetCols }, newCell));
+  block.forEach((row, i) =>
+    row.forEach((content, j) => {
+      at(rows, start.r + i, start.c + j).content = content;
+    }),
+  );
+}
+export function changeAxis(
+  state: TableState,
+  axis: 'row' | 'column',
+  index: number,
+  action: 'insert' | 'remove' | 'duplicate' | 'back' | 'forward',
+) {
+  const { rows, format } = state;
+  ownerMap(rows);
+  const count = axis === 'row' ? rows.length : present(rows[0]).length;
+  const before = action === 'insert',
+    duplicate = action === 'duplicate';
+  const adjacent = action === 'back' ? index - 1 : index + 1;
+  if (index < 0 || index > count || (index === count && !before)) throw Error('Indice invalide.');
+  if ((action === 'back' || action === 'forward') && (adjacent < 0 || adjacent >= count)) return;
+  if (action === 'remove' && count === 1) throw Error('Gardez au moins une ligne et une colonne.');
+  if (before || duplicate)
+    checkBounds(
+      rows.length + (axis === 'row' ? 1 : 0),
+      present(rows[0]).length + (axis === 'column' ? 1 : 0),
+    );
+  // Never cut a span on structural editing; users can split or undo first.
+  for (let r = 0; r < rows.length; r++)
+    for (let c = 0; c < present(rows[0]).length; c++) {
+      const cell = at(rows, r, c);
+      const first = axis === 'row' ? r : c;
+      const n = span(axis === 'row' ? cell.rowspan : cell.colspan);
+      if (span(cell.rowspan) === 1 && span(cell.colspan) === 1) continue;
+      const last = first + n - 1;
+      if (
+        before
+          ? first < index && index <= last
+          : duplicate
+            ? first <= index && index <= last
+            : (index >= first && index <= last) ||
+              ((action === 'back' || action === 'forward') && adjacent >= first && adjacent <= last)
+      )
+        throw Error(
+          'Cette opération touche une fusion. Scindez-la avant de déplacer, dupliquer ou supprimer.',
+        );
+    }
+  if (axis === 'column') {
+    format.align = Array.from({ length: count }, (_, i) => format.align[i] ?? 'l');
+  }
+  const edit = <T>(list: T[], make: () => T, clone: (value: T) => T) => {
+    if (before) list.splice(index, 0, make());
+    else if (duplicate) list.splice(index + 1, 0, clone(present(list[index])));
+    else if (action === 'remove') list.splice(index, 1);
+    else [list[index], list[adjacent]] = [present(list[adjacent]), present(list[index])];
+  };
+  if (axis === 'row')
+    edit(
+      rows,
+      () => Array.from({ length: present(rows[0]).length }, newCell),
+      (row) => row.map((c) => ({ ...c })),
+    );
+  else {
+    for (const row of rows) edit(row, newCell, (cell) => ({ ...cell }));
+    edit(
+      format.align,
+      () => 'l',
+      (value) => value,
+    );
+  }
+}
+function validateFormat(value: unknown, width: number): Format {
+  if (value === undefined) return defaults();
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.align) ||
+    value.align.length > width ||
+    value.align.some((x) => x !== null && x !== undefined && !isAlign(x)) ||
+    !['none', 'rows', 'grid', 'booktabs'].includes(String(value.borders)) ||
+    typeof value.header !== 'boolean' ||
+    (value.width !== undefined && value.width !== 'natural' && value.width !== 'linewidth') ||
+    (value.wrap !== undefined && typeof value.wrap !== 'boolean') ||
+    (value.caption !== undefined && typeof value.caption !== 'string') ||
+    (value.label !== undefined && typeof value.label !== 'string')
+  )
+    throw Error('Format de tableau invalide.');
+  return { ...value, align: Array.from(value.align, (x) => (isAlign(x) ? x : 'l')) } as Format;
+}
+function validateRows(value: unknown): Cell[][] {
+  if (!Array.isArray(value) || !value.length || !Array.isArray(value[0]))
+    throw Error('Tableau vide ou invalide.');
+  checkBounds(value.length, value[0].length);
+  const result: Cell[][] = value.map((row: unknown) => {
+    if (!Array.isArray(row) || row.length !== (value[0] as unknown[]).length)
+      throw Error('Nombre de colonnes incohérent.');
+    return row.map((item: unknown) => {
+      if (
+        !isRecord(item) ||
+        typeof item.content !== 'string' ||
+        (item.bold !== undefined && typeof item.bold !== 'boolean') ||
+        (item.italic !== undefined && typeof item.italic !== 'boolean') ||
+        (item.align !== undefined && !isAlign(item.align)) ||
+        (item.rowspan !== undefined &&
+          (!Number.isInteger(item.rowspan) || Number(item.rowspan) < 1)) ||
+        (item.colspan !== undefined &&
+          (!Number.isInteger(item.colspan) || Number(item.colspan) < 1))
+      )
+        throw Error('Cellule invalide.');
+      return { ...item } as Cell;
+    });
+  });
+  ownerMap(result);
+  return result;
+}
+export function loadTable(model: unknown): TableState {
+  if (
+    !isRecord(model) ||
+    (model.version !== 1 && model.version !== 2) ||
+    typeof model.name !== 'string' ||
+    !['tabular', 'tabularx', 'tabular*'].includes(String(model.environment))
+  )
+    throw Error('Version ou environnement de tableau non pris en charge.');
+  const rows = validateRows(model.rows);
+  const format = validateFormat(model.format, present(rows[0]).length);
+  // Older documented, but not emitted, fields are never silently discarded.
+  if (model.version === 1) {
+    if (Array.isArray(model.header) && model.header.length)
+      throw Error('Ce tableau utilise un en-tête v1 séparé : importez-le depuis sa source.');
+    if (typeof model.caption === 'string') format.caption = model.caption;
+    if (typeof model.label === 'string') format.label = model.label;
+    if (model.environment !== 'tabular' || model.width != null || model.rules != null)
+      throw Error(
+        'Ce tableau utilise une disposition v1 non prise en charge : importez-le depuis sa source.',
+      );
+  }
+  return { rows, format };
+}
+const alignCommand: Record<Align, string> = {
+  l: '\\raggedright',
+  c: '\\centering',
+  r: '\\raggedleft',
+};
+const isAdvanced = (rows: Cell[][], format: Format) =>
+  format.borders === 'booktabs' ||
+  format.width === 'linewidth' ||
+  !!format.wrap ||
+  !!format.caption ||
+  !!format.label ||
+  rows.some((row) =>
+    row.some(
+      (cell) =>
+        span(cell.rowspan) > 1 ||
+        span(cell.colspan) > 1 ||
+        cell.align !== undefined ||
+        /[\r\n]/.test(cell.content),
+    ),
+  );
+export function table(name: string, text: string | Cell[][], settings = defaults()) {
+  const rows: Cell[][] =
+    typeof text === 'string'
+      ? parseDelimited(text.trim(), ';').map((row) =>
+          row.map((content) => ({ content: content.trim() })),
+        )
+      : validateRows(text);
+  const width = rows[0]?.length ?? 0;
+  if (!width) throw Error('Tableau vide.');
+  const format = validateFormat(settings, width);
+  const owners = ownerMap(rows);
+  const grid = format.borders === 'grid';
+  const booktabs = format.borders === 'booktabs';
+  const wrap = !!format.wrap;
+  const wide = wrap || format.width === 'linewidth';
+  const caption = (format.caption ?? '').trim();
+  const label = (format.label ?? '').trim();
+  if (label && !/^[a-zA-Z0-9_:./-]+$/.test(label))
+    throw Error('Étiquette invalide (lettres, chiffres, :, _, -, ., /).');
+  if (label && !caption)
+    throw Error('Ajoutez une légende pour que l’étiquette référence un numéro de tableau.');
+  const packages = new Set<string>();
+  if (wrap) {
+    packages.add('array');
+    packages.add('tabularx');
+  }
+  if (booktabs) packages.add('booktabs');
+  const alignAt = (j: number) => format.align[j] ?? 'l';
+  const column = (alignment: Align, size: string) =>
+    '>{' + alignCommand[alignment] + '\\arraybackslash}' + size;
+  const cols = Array.from({ length: width }, (_, j) =>
+    wrap ? column(alignAt(j), 'X') : alignAt(j),
+  ).join(grid ? '|' : '');
+  let spec = grid ? '|' + cols + '|' : cols;
+  if (wide && !wrap) spec = '@{\\extracolsep{\\fill}}' + spec;
+  const environment = wrap ? 'tabularx' : wide ? 'tabular*' : 'tabular';
+  const beginning =
+    '\\begin{' + environment + '}' + (wide ? '{\\linewidth}' : '') + '{' + spec + '}';
+  const mergedSpec = (a: Align, n: number) => {
+    let cellSpec: string = a;
+    if (wrap) {
+      // Equal X columns share the page. A spanning paragraph recovers interior
+      // padding/rules while keeping the exact target width.
+      const length =
+        '\\dimexpr(\\linewidth' +
+        (grid ? '-' + (width + 1) + '\\arrayrulewidth' : '') +
+        ')/' +
+        width +
+        '*' +
+        n +
+        '-2\\tabcolsep' +
+        (grid && n > 1 ? '+' + (n - 1) + '\\arrayrulewidth' : '') +
+        '\\relax';
+      cellSpec = column(a, 'p{' + length + '}');
+    }
+    return grid ? '|' + cellSpec + '|' : cellSpec;
+  };
+  function cellTex(cell: Cell, i: number, j: number) {
+    const align = cell.align ?? alignAt(j);
+    const lines = cell.content.replace(/\r\n?/g, '\n').split('\n');
+    let value = lines
+      .map(escapeTex)
+      .map((s) => {
+        if (cell.italic) s = '\\textit{' + s + '}';
+        if (cell.bold || (format.header && i === 0)) s = '\\textbf{' + s + '}';
+        return s;
+      })
+      .join('\\\\');
+    if (lines.length > 1) {
+      // In wrapped columns explicit newlines use paragraph breaks so the text
+      // can still wrap naturally; makecell handles natural-width multiline text.
+      if (wrap)
+        value = lines
+          .map(escapeTex)
+          .map((s) => {
+            if (cell.italic) s = '\\textit{' + s + '}';
+            if (cell.bold || (format.header && i === 0)) s = '\\textbf{' + s + '}';
+            return s;
+          })
+          .join('\\newline{}');
+      else {
+        packages.add('makecell');
+        value = '\\makecell[' + align + ']{' + value + '}';
+      }
+    }
+    if (span(cell.rowspan) > 1) {
+      packages.add('multirow');
+      value = '\\multirow{' + span(cell.rowspan) + '}{' + (wrap ? '=' : '*') + '}{' + value + '}';
+    }
+    if (span(cell.colspan) > 1 || (cell.align !== undefined && cell.align !== alignAt(j))) {
+      value =
+        '\\multicolumn{' +
+        span(cell.colspan) +
+        '}{' +
+        mergedSpec(align, span(cell.colspan)) +
+        '}{' +
+        value +
+        '}';
+    }
+    return value;
+  }
+  function rowRule(after: number, full: string, partial: string) {
+    const available = Array.from({ length: width }, (_, c) => {
+      const p = owners[after]?.[c];
+      return !p || p.r + span(at(rows, p.r, p.c).rowspan) - 1 <= after;
+    });
+    if (available.every(Boolean)) return full;
+    const ranges: string[] = [];
+    for (let j = 0; j < width; j++)
+      if (available[j]) {
+        const start = j;
+        while (available[j + 1]) j++;
+        ranges.push(partial + '{' + (start + 1) + '-' + (j + 1) + '}');
+      }
+    return ranges.join(' ');
+  }
+  const texRows: string[] = [];
+  const fullRule = grid || format.borders === 'rows';
+  if (booktabs) texRows.push('\\toprule');
+  else if (fullRule) texRows.push('\\hline');
+  for (let i = 0; i < rows.length; i++) {
+    const values: string[] = [];
+    for (let j = 0; j < width;) {
+      const p = present(owners[i]?.[j]);
+      const anchor = at(rows, p.r, p.c);
+      const n = span(anchor.colspan);
+      if (i === p.r) values.push(cellTex(anchor, i, j));
+      else
+        values.push(
+          n > 1
+            ? '\\multicolumn{' + n + '}{' + mergedSpec(anchor.align ?? alignAt(j), n) + '}{}'
+            : '',
+        );
+      j += n;
+    }
+    texRows.push(values.join(' & ') + ' \\\\');
+    const rule = fullRule
+      ? rowRule(i, '\\hline', '\\cline')
+      : format.header && i === 0
+        ? rowRule(i, booktabs ? '\\midrule' : '\\hline', booktabs ? '\\cmidrule' : '\\cline')
+        : '';
+    if (rule) texRows.push(rule);
+  }
+  if (booktabs) texRows.push('\\bottomrule');
+  // Reserve enough nominal row height for multirow's explicit line breaks.
+  // Scope the adjustment to this table, leaving surrounding tables unchanged.
+  const stretch = Math.max(
+    1,
+    ...rows.flatMap((row) =>
+      row
+        .filter((cell) => span(cell.rowspan) > 1)
+        .map((cell) =>
+          Math.max(1.25, (1.25 * cell.content.split(/\r\n?|\n/).length) / span(cell.rowspan)),
+        ),
+    ),
+  );
+  const tableBody = [beginning, ...texRows, '\\end{' + environment + '}'].join('\n');
+  const body =
+    stretch > 1
+      ? '{\\renewcommand{\\arraystretch}{' + stretch.toFixed(3) + '}%\n' + tableBody + '%\n}'
+      : tableBody;
+  const tex = caption
+    ? [
+        '\\begin{table}[htbp]',
+        '\\centering',
+        '\\caption{' + escapeTex(caption) + '}',
+        label ? '\\label{' + label + '}' : '',
+        body,
+        '\\end{table}',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : wide
+      ? '\\noindent' + body
+      : body;
+  const list = [...packages].sort();
+  const version = isAdvanced(rows, format) ? 2 : 1;
+  const model: TableModel = {
+    version,
+    name,
+    environment,
+    rows,
+    format,
+    ...(version === 2 ? { packages: list } : {}),
+  };
+  return { model, tex, packages: list };
+}

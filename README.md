@@ -62,13 +62,24 @@ Cliquez sur un résultat pour ouvrir la source à la ligne indiquée. Le filtre 
 | Parcourir le dossier | Dépliez les sous-dossiers de **Fichiers**. Le bouton **＋** crée une source et **↑** importe une image ou un PDF. Choisissez son chemin relatif pour respecter les références du document. |
 | Insérer une image | Dans **Code → Ajouter une image**, choisissez une ressource du dossier ou téléversez-en une. Le studio insère la commande à la position du curseur et ajoute graphicx au préambule lorsque nécessaire. |
 | Insérer des mathématiques | Le menu **Code** insère une fraction, une racine, une somme ou une intégrale en ligne. **Palette mathématique** ouvre l’éditeur visuel. Pour les blocs et les figures, placez d’abord le curseur dans le corps du document. |
-| Créer et reprendre un tableau ou un dessin | **Code → Créer un tableau** ou **Dessiner en TikZ** ouvre un atelier séparé. Ajoutez des lignes et colonnes ou placez et déplacez des formes. **Créer et insérer** enregistre le modèle et le code. Cliquez ensuite sur le fichier .tab.json ou .tikz.json dans l’arborescence pour le modifier. |
+| Créer et reprendre un tableau ou un dessin | **Code → Créer un tableau** ou **Dessiner en TikZ** ouvre un espace de travail dédié dans le Studio. Enregistrez le modèle et le code, puis insérez la référence dans le document. Cliquez ensuite sur le fichier `.tab.json` ou `.tikz.json` dans l’arborescence pour le modifier. |
 | Trouver un mot | **Rechercher**, au pied du code, ou **Ctrl+F** dans l’éditeur, ouvre la recherche du fichier actif. **Dans le projet** recherche aussi dans les autres sources et ouvre la ligne choisie. |
 | Se déplacer | Le plan du document ouvre une section. Une citation ou une référence peut être insérée depuis le volet latéral. **Source → PDF** utilise les correspondances SyncTeX disponibles. |
 | Travailler sur un petit écran | Les onglets **Fichiers**, **Source**, **PDF** et **Lint logs** occupent chacun la largeur disponible. Toucher une source ou une erreur ouvre automatiquement l’éditeur. |
 | Retrouver les outils existants | **Outils** donne accès à la révision précédente, à la coédition locale, aux extensions et à la correction de l’anglais. **Assistant local** utilise un modèle Ollama installé sur le poste. |
 
 Pour élargir la source ou le PDF sur grand écran, faites glisser le séparateur central ou sélectionnez-le au clavier et appuyez sur les flèches. Un double-clic rétablit les proportions initiales. Le bouton à côté de **Réglages** masque ou affiche les fichiers.
+
+## Ateliers Tableau et TikZ
+
+Les deux ateliers partagent l’explorateur du projet, mais disposent d’outils adaptés à chaque tâche.
+
+- **Tableau** : sélection de plage au clavier (Maj + flèches) ou à la souris, collage Excel/Sheets et import CSV/TSV, réorganisation des lignes et colonnes, annulation/rétablissement, fusion ou scission de cellules, styles et bordures Booktabs, largeur `\linewidth`, retours à la ligne, légende et étiquette. Une fusion de cellules non vides nécessite une action explicite qui conserve leurs textes. Les limites de taille sont indiquées dans l’atelier ; un tableau très dense ou composé de mots indivisibles peut encore déborder.
+- **TikZ** : canevas zoomable, grille magnétique, rectangles, cercles, losanges et textes, déplacement/redimensionnement, sélection multiple, alignement et distribution. Dessinez un connecteur entre deux formes puis personnalisez ses ancrages, son sens, son style, son épaisseur, sa couleur et son libellé. Les connecteurs restent liés aux formes après un déplacement ; Ctrl+Z/Ctrl+Y annule/rétablit les modifications.
+- **Code LaTeX et aperçu compilé** : le code est généré immédiatement. **Compiler l’aperçu** utilise Tectonic dans un document d’article indépendant, sans remplacer le PDF du document maître. Le rendu final dépend du document maître ; compilez-le après insertion. Les paquets de base des deux ateliers sont dans le cache fourni (Booktabs, Tabularx, Multirow, Makecell, bibliothèques TikZ Shapes Geometric et Arrows Meta).
+- **Enregistrer** écrit le modèle et son fichier `.tex` associé. **Insérer dans …** ajoute une référence `\input{...}` au document actif et les dépendances manquantes au maître. **Enregistrer sous** crée une copie si le `.tex` associé a été modifié manuellement. La version précédente des modèles reste lisible ; les changements structurés nécessitant les nouveaux champs utilisent le format v2.
+
+Les ateliers n’interprètent pas automatiquement du code LaTeX/TikZ arbitraire. Les fichiers externes sans modèle restent éditables comme sources, sans régénération forcée. Les tableaux multipages et les importations LaTeX complètes sont hors du périmètre P0.
 
 ## Compilation et réglages du dossier
 

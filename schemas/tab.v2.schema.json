@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://latexed.org/schemas/tab.v2.schema.json",
+  "title": "LaTeXed — Tableau v2",
+  "description": "Modèle de l’atelier de tableau. Les contraintes de fusion et de dimensions rectangulaires sont validées par le chargeur.",
+  "type": "object",
+  "required": ["version", "name", "environment", "rows", "format", "packages"],
+  "properties": {
+    "version": { "const": 2 },
+    "name": { "type": "string", "minLength": 1 },
+    "environment": { "enum": ["tabular", "tabularx", "tabular*"] },
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 100,
+        "items": { "$ref": "#/definitions/cell" }
+      }
+    },
+    "format": {
+      "type": "object",
+      "required": ["align", "borders", "header"],
+      "properties": {
+        "align": { "type": "array", "maxItems": 100, "items": { "$ref": "#/definitions/align" } },
+        "borders": { "enum": ["none", "rows", "grid", "booktabs"] },
+        "header": { "type": "boolean" },
+        "width": { "enum": ["natural", "linewidth"] },
+        "wrap": { "type": "boolean" },
+        "caption": { "type": "string" },
+        "label": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "packages": {
+      "type": "array",
+      "items": { "enum": ["array", "booktabs", "makecell", "multirow", "tabularx"] },
+      "uniqueItems": true
+    }
+  },
+  "definitions": {
+    "align": { "enum": ["l", "c", "r"] },
+    "cell": {
+      "type": "object",
+      "required": ["content"],
+      "properties": {
+        "content": { "type": "string" },
+        "align": { "$ref": "#/definitions/align" },
+        "bold": { "type": "boolean" },
+        "italic": { "type": "boolean" },
+        "rowspan": { "type": "integer", "minimum": 1, "maximum": 500 },
+        "colspan": { "type": "integer", "minimum": 1, "maximum": 100 }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,335 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://latexed.org/schemas/tikz.v2.schema.json",
+  "title": "LaTeXed Studio — Dessin TikZ v2",
+  "description": "Validation de structure; le chargeur vérifie aussi l’existence des formes référencées et la cohérence entre les liens.",
+  "type": "object",
+  "required": [
+    "version",
+    "name",
+    "library",
+    "elements"
+  ],
+  "properties": {
+    "version": {
+      "const": 2
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "library": {
+      "const": "tikz"
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "libraries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "arrows": {
+      "type": "boolean"
+    },
+    "elements": {
+      "type": "array",
+      "maxItems": 2500,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/definitions/shape"
+          },
+          {
+            "$ref": "#/definitions/edge"
+          }
+        ]
+      }
+    },
+    "stroke": {
+      "type": "object",
+      "required": [
+        "direction",
+        "weight",
+        "dashed"
+      ],
+      "properties": {
+        "direction": {
+          "enum": [
+            "->",
+            "<-",
+            "<->",
+            "-"
+          ]
+        },
+        "weight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 20
+        },
+        "dashed": {
+          "type": "boolean"
+        },
+        "links": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/definitions/link"
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "definitions": {
+    "shape": {
+      "type": "object",
+      "required": [
+        "type",
+        "x",
+        "y",
+        "text"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "rect",
+            "circle",
+            "diamond",
+            "text"
+          ]
+        },
+        "x": {
+          "type": "number",
+          "minimum": -40000,
+          "maximum": 40000
+        },
+        "y": {
+          "type": "number",
+          "minimum": -40000,
+          "maximum": 40000
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "size": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 40000
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 40000
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 40000
+        },
+        "rounded": {
+          "type": "boolean"
+        },
+        "fill": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            {
+              "const": "none"
+            }
+          ]
+        },
+        "border": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "weight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 20
+        },
+        "lineStyle": {
+          "enum": [
+            "solid",
+            "dashed",
+            "dotted",
+            "dash dot"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499
+        },
+        "fromAnchor": {
+          "enum": [
+            "auto",
+            "north",
+            "east",
+            "south",
+            "west"
+          ]
+        },
+        "toAnchor": {
+          "enum": [
+            "auto",
+            "north",
+            "east",
+            "south",
+            "west"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "->",
+            "<-",
+            "<->",
+            "-"
+          ]
+        },
+        "weight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 20
+        },
+        "lineStyle": {
+          "enum": [
+            "solid",
+            "dashed",
+            "dotted",
+            "dash dot"
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "tip": {
+          "enum": [
+            "default",
+            "latex",
+            "stealth"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "labelSide": {
+          "enum": [
+            "above",
+            "below"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "edge": {
+      "type": "object",
+      "required": [
+        "type",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "type": {
+          "const": "arrow"
+        },
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499
+        },
+        "fromAnchor": {
+          "enum": [
+            "auto",
+            "north",
+            "east",
+            "south",
+            "west"
+          ]
+        },
+        "toAnchor": {
+          "enum": [
+            "auto",
+            "north",
+            "east",
+            "south",
+            "west"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "->",
+            "<-",
+            "<->",
+            "-"
+          ]
+        },
+        "weight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 20
+        },
+        "lineStyle": {
+          "enum": [
+            "solid",
+            "dashed",
+            "dotted",
+            "dash dot"
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "tip": {
+          "enum": [
+            "default",
+            "latex",
+            "stealth"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "labelSide": {
+          "enum": [
+            "above",
+            "below"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

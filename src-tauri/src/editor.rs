@@ -136,6 +136,7 @@ pub(crate) async fn save(
     let root = service.project_root().await?;
     let db = crate::session::db_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = WORKSHOP_WRITE_LOCK.lock().map_err(message)?;
         let path=resolve(&root.canonicalize().map_err(message)?,&name)?;
         if content.len()>8*1024*1024 { return Err("Source trop volumineuse".into()); }
         let parent=path.parent().ok_or("Dossier invalide")?;
@@ -319,5 +320,193 @@ mod tests {
             resolve(&root, "chapters/intro.tex").unwrap(),
             root.join("chapters/intro.tex")
         );
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct WorkshopChange {
+    name: String,
+    original: Option<String>,
+    content: String,
+}
+
+static WORKSHOP_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn existing(path: &Path) -> Result<Option<String>, String> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.len() > 8 * 1024 * 1024 => Err("Source trop volumineuse".into()),
+        Ok(_) => fs::read_to_string(path).map(Some).map_err(message),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(message(e)),
+    }
+}
+
+fn install_workshop_file(path: &Path, text: &str, create: bool) -> Result<(), String> {
+    let parent = path.parent().ok_or("Dossier invalide")?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(message)?;
+    tmp.write_all(text.as_bytes()).map_err(message)?;
+    tmp.as_file().sync_all().map_err(message)?;
+    if create {
+        tmp.persist_noclobber(path).map_err(message)?;
+    } else {
+        tmp.persist(path).map_err(message)?;
+    }
+    Ok(())
+}
+
+/// Validate all expected originals before replacing either the model or its generated .tex.
+/// Roll back any applied changes if a later replace fails, without overwriting external edits.
+#[tauri::command]
+pub(crate) async fn workshop_write(
+    app: tauri::AppHandle,
+    files: Vec<WorkshopChange>,
+    service: State<'_, Arc<CompileService>>,
+) -> Result<(), String> {
+    let root = service.project_root().await?;
+    let db = crate::session::db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || write_workshop_files(&root, &db, files))
+        .await
+        .map_err(message)?
+}
+
+fn write_workshop_files(root: &Path, db: &Path, files: Vec<WorkshopChange>) -> Result<(), String> {
+    let _guard = WORKSHOP_WRITE_LOCK.lock().map_err(message)?;
+    if files.is_empty()
+        || files.len() > 2
+        || files.iter().any(|f| {
+            f.content.len() > 8 * 1024 * 1024
+                || !(f.name.ends_with(".tex")
+                    || f.name.ends_with(".tab.json")
+                    || f.name.ends_with(".tikz.json"))
+        })
+        || (files.len() == 2 && files[0].name.eq_ignore_ascii_case(&files[1].name))
+    {
+        return Err("Écriture d’atelier invalide".into());
+    }
+    let root = root.canonicalize().map_err(message)?;
+    let mut entries = Vec::new();
+    for f in files {
+        let path = resolve(&root, &f.name)?;
+        if existing(&path)? != f.original {
+            return Err(format!(
+                "Le fichier {} a changé ou existe déjà. Enregistrez sous un autre nom.",
+                f.name
+            ));
+        }
+        let parent = path.parent().ok_or("Dossier invalide")?;
+        fs::create_dir_all(parent).map_err(message)?;
+        let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(message)?;
+        staged.write_all(f.content.as_bytes()).map_err(message)?;
+        staged.as_file().sync_all().map_err(message)?;
+        if let Some(previous) = &f.original {
+            crate::session::database(db)?
+                .execute(
+                    "INSERT OR REPLACE INTO backups(path,content) VALUES(?1,?2)",
+                    rusqlite::params![path.to_string_lossy().as_ref(), previous],
+                )
+                .map_err(message)?;
+        }
+        entries.push((f, path, Some(staged)));
+    }
+    let mut applied = Vec::new();
+    let result = (|| -> Result<(), String> {
+        for (index, (f, path, staged)) in entries.iter_mut().enumerate() {
+            if existing(path)? != f.original {
+                return Err(format!(
+                    "Le fichier {} a changé pendant l’enregistrement.",
+                    f.name
+                ));
+            }
+            let file = staged.take().ok_or("Fichier temporaire absent")?;
+            if f.original.is_none() {
+                file.persist_noclobber(path).map_err(message)?;
+            } else {
+                file.persist(path).map_err(message)?;
+            }
+            applied.push(index);
+        }
+        Ok(())
+    })();
+    if let Err(err) = result {
+        let mut rollback = Vec::new();
+        for i in applied.into_iter().rev() {
+            let (f, path, _) = &entries[i];
+            let restore =
+                if existing(path).is_ok_and(|value| value.as_deref() == Some(f.content.as_str())) {
+                    if let Some(original) = &f.original {
+                        install_workshop_file(path, original, false)
+                    } else {
+                        fs::remove_file(path).map_err(message)
+                    }
+                } else {
+                    Err("Le fichier a changé".into())
+                };
+            if restore.is_err() {
+                rollback.push(f.name.clone());
+            }
+        }
+        return Err(if rollback.is_empty() {
+            err
+        } else {
+            format!("{err} Restauration incomplète : {}.", rollback.join(", "))
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod workshop_tests {
+    use super::*;
+
+    fn item(name: &str, original: Option<&str>, content: &str) -> WorkshopChange {
+        WorkshopChange {
+            name: name.to_owned(),
+            original: original.map(str::to_owned),
+            content: content.to_owned(),
+        }
+    }
+
+    #[test]
+    fn pair_write_preflights_both_files_and_keeps_manual_tex() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let db = root.join("session.sqlite3");
+        write_workshop_files(
+            root,
+            &db,
+            vec![
+                item("Tableau/test.tab.json", None, "model"),
+                item("Tableau/test.tex", None, "tex"),
+            ],
+        )
+        .unwrap();
+        fs::write(root.join("Tableau/test.tex"), "manual").unwrap();
+        assert!(write_workshop_files(
+            root,
+            &db,
+            vec![
+                item("Tableau/test.tab.json", Some("model"), "changed"),
+                item("Tableau/test.tex", Some("tex"), "overwrite"),
+            ]
+        )
+        .is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("Tableau/test.tab.json")).unwrap(),
+            "model"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("Tableau/test.tex")).unwrap(),
+            "manual"
+        );
+        assert!(write_workshop_files(
+            root,
+            &db,
+            vec![
+                item("Tableau/other.tab.json", None, "new"),
+                item("../escape.tex", None, "outside"),
+            ]
+        )
+        .is_err());
+        assert!(!root.join("Tableau/other.tab.json").exists());
     }
 }

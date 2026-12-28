@@ -110,6 +110,17 @@ pub async fn compile_project(
     service.compile_mode(job, download.unwrap_or(false)).await
 }
 
+#[tauri::command]
+pub(crate) async fn workshop_preview(
+    tex: String,
+    download: Option<bool>,
+    service: State<'_, Arc<CompileService>>,
+) -> Result<crate::service::WorkshopPreview, CommandError> {
+    service
+        .workshop_preview(tex, download.unwrap_or(false))
+        .await
+}
+
 /// Annule la compilation `job`.
 #[tauri::command]
 pub async fn cancel_compilation(
