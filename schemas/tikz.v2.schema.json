@@ -242,6 +242,9 @@
             "above",
             "below"
           ]
+        },
+        "route": {
+          "$ref": "#/definitions/route"
         }
       },
       "additionalProperties": true
@@ -326,9 +329,103 @@
             "above",
             "below"
           ]
+        },
+        "route": {
+          "$ref": "#/definitions/route"
         }
       },
       "additionalProperties": true
+    },
+    "point": {
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -40000,
+          "maximum": 40000
+        },
+        "y": {
+          "type": "number",
+          "minimum": -40000,
+          "maximum": 40000
+        }
+      },
+      "additionalProperties": false
+    },
+    "route": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "points"
+          ],
+          "properties": {
+            "type": {
+              "const": "polyline"
+            },
+            "points": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/definitions/point"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "axis",
+            "position"
+          ],
+          "properties": {
+            "type": {
+              "const": "orthogonal"
+            },
+            "axis": {
+              "enum": [
+                "x",
+                "y"
+              ]
+            },
+            "position": {
+              "type": "number",
+              "minimum": -40000,
+              "maximum": 40000
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "points"
+          ],
+          "properties": {
+            "type": {
+              "const": "curve"
+            },
+            "points": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/definitions/point"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "additionalProperties": true

@@ -1,19 +1,20 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import HelpCenter from './HelpCenter.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { i18n } from '../lib/i18n.svelte';
   import { invoke as call, localStudio, fileBase64, projectId } from '../lib/transport';
   import { basicSetup, EditorView } from 'codemirror';
   import { StateField, StateEffect } from '@codemirror/state';
-  import { Decoration, keymap, type DecorationSet } from '@codemirror/view';
+  import { Decoration, type DecorationSet } from '@codemirror/view';
   import {
-    acceptCompletion,
     autocompletion,
     insertCompletionText,
     pickedCompletion,
     type CompletionContext,
   } from '@codemirror/autocomplete';
+  import { latexCompletionUI } from '../lib/latex-completion-ui';
   import {
     normalizeHistory,
     remember,
@@ -50,7 +51,7 @@
     loadDrawing,
   } from '../lib/assets';
   import InsertMenu from './InsertMenu.svelte';
-  import PdfPreview from './PdfPreview.svelte';
+  import WorkshopPdfPreview from './WorkshopPdfPreview.svelte';
   import { table as legacyTable, drawing as legacyDrawing } from '../lib/legacy-workshop';
   import {
     addDependencies,
@@ -104,7 +105,7 @@
     codeOpen = false;
   }
   async function inspect(name: string) {
-    if (workshopKind && !leaveWorkshop()) return;
+    if (workshopKind && !(await leaveWorkshop())) return;
     if (/\.(png|jpe?g|pdf)$/i.test(name)) {
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);
       const bytes = await invoke<ArrayBuffer>('media', { name });
@@ -144,6 +145,8 @@
   }
   function modal(node: HTMLDialogElement) {
     node.showModal();
+    if (node.classList.contains('safety-dialog'))
+      node.querySelector<HTMLButtonElement>('header button')?.focus();
     return {
       destroy() {
         node.close();
@@ -260,11 +263,8 @@
     answer = '';
     candidate = undefined;
   }
-  export function tool(name: string) {
-    if (workshopKind) {
-      workshopNotice = 'Fermez l’atelier pour utiliser les autres outils.';
-      return;
-    }
+  export async function tool(name: string) {
+    if (workshopKind && !(await leaveWorkshop())) return;
     codeOpen = false;
     if (name === 'table' || name === 'draw') {
       begin(name);
@@ -459,7 +459,7 @@
     names = all.filter((n) => !n.endsWith('/') && !mediaFiles.includes(n));
   }
   async function open(name: string) {
-    if (workshopKind && !leaveWorkshop()) return;
+    if (workshopKind && !(await leaveWorkshop())) return;
     await flush();
     const text = await invoke<string>('load', { name });
     room =
@@ -490,26 +490,15 @@
           ]),
         ),
         marker,
+        latexCompletionUI(),
         basicSetup,
         autocompletion({
           override: [completion],
           activateOnTyping: true,
-          activateOnTypingDelay: 120,
+          activateOnTypingDelay: 60,
+          selectOnOpen: true,
           interactionDelay: 0,
           maxRenderedOptions: 12,
-        }),
-        keymap.of([{ key: 'Tab', run: acceptCompletion }]),
-        EditorView.baseTheme({
-          '.cm-tooltip-autocomplete': {
-            backgroundColor: 'var(--soft)',
-            color: 'var(--ink)',
-            border: '1px solid var(--line)',
-            borderRadius: '6px',
-          },
-          '.cm-tooltip-autocomplete ul li[aria-selected=true]': {
-            backgroundColor: 'var(--selected)',
-            color: 'var(--accent)',
-          },
         }),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
@@ -549,7 +538,7 @@
             }
             content = u.state.doc.toString();
             clearTimeout(timer);
-            timer = setTimeout(() => void flush().catch((e) => (notice = String(e))), 500);
+            timer = setTimeout(() => void flush().catch((e) => (sourceError = String(e))), 500);
           }
         }),
       ],
@@ -563,6 +552,7 @@
   export async function jump(name: string, line: number, diagnose = false) {
     const resolved = projectName(name, names);
     if (!resolved) throw Error('Source absente du projet : ' + name);
+    if (workshopKind && !(await leaveWorkshop())) return;
     if (resolved !== active) await open(resolved);
     if (view) {
       const pos = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, line))).from;
@@ -582,6 +572,7 @@
       await fn();
     } catch (e) {
       notice = String(e);
+      if (!mode) sourceError = String(e);
     } finally {
       busy = false;
     }
@@ -750,6 +741,7 @@
     if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: previous } });
   }
   async function create() {
+    if (workshopKind && !(await leaveWorkshop())) return;
     if (kindToCreate === 'file' && !/\.(tex|bib|sty|cls|tikz|json)$/i.test(fresh))
       throw Error('Précisez une extension valide, par exemple chapitre.tex.');
     if (kindToCreate === 'folder') {
@@ -783,7 +775,51 @@
   let previewLog = $state('');
   let previewSignature = $state('');
   let drawer = $state<'code' | 'diagnostics'>('code');
+  let drawerCollapsed = $state(false);
+  let drawerHeight = $state(185);
+  let workshopCanvas = $state<HTMLDivElement>();
+  function drawerLimit() {
+    return Math.max(100, (workshopCanvas?.clientHeight ?? 480) - 120);
+  }
+  function resizeDrawer(value: number) {
+    drawerHeight = Math.max(100, Math.min(drawerLimit(), Math.round(value)));
+  }
+  function dragDrawer(event: PointerEvent) {
+    if (
+      !workshopCanvas ||
+      !(event.currentTarget instanceof HTMLElement) ||
+      !event.currentTarget.hasPointerCapture(event.pointerId)
+    )
+      return;
+    drawerCollapsed = false;
+    resizeDrawer(workshopCanvas.getBoundingClientRect().bottom - event.clientY);
+  }
+  function resizeDrawerKey(event: KeyboardEvent) {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'Home') {
+      drawerCollapsed = true;
+      return;
+    }
+    drawerCollapsed = false;
+    resizeDrawer(
+      event.key === 'End' ? drawerLimit() : drawerHeight + (event.key === 'ArrowUp' ? 24 : -24),
+    );
+  }
+
   let discardPending = $state(false);
+  let leaveResolve: ((allow: boolean) => void) | null = null;
+  let workshopError = $state('');
+  let workshopErrorCanCopy = $state(false);
+  let sourceError = $state('');
+  function cancelLeave() {
+    if (workshopBusy) return;
+    discardPending = false;
+    workshopError = '';
+    const resolve = leaveResolve;
+    leaveResolve = null;
+    resolve?.(false);
+  }
   let target = $state<{ file: string; from: number; to: number; original: string } | null>(null);
   function generate(): Generated {
     if (workshopKind === 'table') return table(asset, rows, format) as Generated;
@@ -819,6 +855,7 @@
     codeOpen = false;
     mode = '';
     workshopNotice = '';
+    workshopError = '';
     previewBytes = null;
     previewOpen = false;
     previewLog = '';
@@ -831,24 +868,39 @@
     }
     onworkshop(true);
   }
-  function leaveWorkshop(force = false) {
-    if (!workshopKind) return true;
-    if (workshopBusy || previewBusy) return false;
-    if (dirtyWorkshop && !force) {
-      discardPending = true;
-      workshopNotice =
-        'Modifications non enregistrées. Enregistrez ou abandonnez-les pour fermer l’atelier.';
-      return false;
-    }
+  function finishWorkshop() {
     workshopKind = '';
     edited = null;
     target = null;
     previewBytes = null;
     previewLog = '';
     workshopNotice = '';
+    workshopError = '';
     discardPending = false;
     onworkshop(false);
-    return true;
+  }
+  async function leaveWorkshop(): Promise<boolean> {
+    if (!workshopKind) return true;
+    if (workshopBusy || discardPending) return false;
+    if (previewBusy) return false;
+    if (!dirtyWorkshop) {
+      finishWorkshop();
+      return true;
+    }
+    discardPending = true;
+    workshopError = '';
+    return new Promise<boolean>((resolve) => (leaveResolve = resolve));
+  }
+  async function chooseLeave(choice: 'save' | 'copy' | 'discard') {
+    if (workshopBusy || !leaveResolve) return;
+    if (choice !== 'discard') {
+      const saved = await workshopAction(() => saveWorkshop(choice === 'copy'), true);
+      if (!saved || dirtyWorkshop) return;
+    }
+    const resolve = leaveResolve;
+    leaveResolve = null;
+    finishWorkshop();
+    resolve(true);
   }
   export function closeWorkshop() {
     return leaveWorkshop();
@@ -856,8 +908,8 @@
   export function hasUnsavedWorkshop() {
     return dirtyWorkshop;
   }
-  function begin(kind: string) {
-    if (workshopKind && !leaveWorkshop()) return;
+  async function begin(kind: string) {
+    if (workshopKind && !(await leaveWorkshop())) return;
     edited = null;
     savedSignature = '';
     format = defaults();
@@ -890,6 +942,8 @@
     }
     setWorkshop(isTable ? 'table' : 'draw');
     let baseline: string | null = null;
+    let compactBaseline: string | null = null;
+    let previousBaseline: string | null = null;
     try {
       if (model.version === 1) {
         if (isTable)
@@ -926,6 +980,10 @@
             style,
           ).tex;
         }
+      } else if (isTable) {
+        baseline = table(asset, rows, format, true).tex;
+        compactBaseline = table(asset, rows, format, 'compact-v21').tex;
+        previousBaseline = table(asset, rows, format, 'compact-v22').tex;
       } else baseline = generate().tex;
     } catch {
       /* Unknown legacy extras require Save As, never overwrite. */
@@ -933,7 +991,12 @@
     const same = (a: string | null, b: string | null) =>
       a !== null && b !== null && a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
     const result = generate();
-    const conflict = tex !== null && !same(tex, baseline) && !same(tex, result.tex);
+    const conflict =
+      tex !== null &&
+      !same(tex, baseline) &&
+      !same(tex, compactBaseline) &&
+      !same(tex, previousBaseline) &&
+      !same(tex, result.tex);
     edited = { base, json, tex, model, conflict };
     savedSignature = signature(result);
     if (conflict)
@@ -950,34 +1013,37 @@
     if (edited && edited.base.split('/').pop() === asset) return edited.base;
     return (workshopKind === 'table' ? 'Tableau/' : 'TikZ/') + asset;
   }
-  async function workshopAction(fn: () => Promise<void>) {
-    if (workshopBusy || previewBusy) return;
+  async function workshopAction(fn: () => Promise<void>, canCopy = false) {
+    if (workshopBusy || previewBusy) return false;
     workshopBusy = true;
     workshopNotice = '';
+    workshopErrorCanCopy = false;
     try {
       await fn();
+      workshopError = '';
+      return true;
     } catch (e) {
-      workshopNotice = String(e);
+      workshopError = e instanceof Error ? e.message : String(e);
+      workshopErrorCanCopy =
+        canCopy && /existe déjà|a changé|modifié manuellement/i.test(workshopError);
+      return false;
     } finally {
       workshopBusy = false;
     }
   }
   async function saveWorkshop(asCopy = false) {
     if (room) throw Error('Terminez la coédition avant de modifier cet élément.');
+    baseName(); // Validate before selecting a copy name.
     await flush();
-    if (
-      asCopy &&
-      (edited?.base.split('/').pop() === asset ||
-        names.some((n) =>
-          n.startsWith((workshopKind === 'table' ? 'Tableau/' : 'TikZ/') + asset + '.'),
-        ))
-    ) {
-      const stem = asset;
+    if (asCopy) await refresh();
+    const folder = workshopKind === 'table' ? 'Tableau/' : 'TikZ/';
+    const taken = (candidate: string) =>
+      names.some((n) => n.toLowerCase().startsWith((folder + candidate + '.').toLowerCase()));
+    if (asCopy && (edited?.base.split('/').pop() === asset || taken(asset))) {
+      const stem = asset.slice(0, 65);
       let candidate = stem + '-copie',
         i = 2;
-      const folder = workshopKind === 'table' ? 'Tableau/' : 'TikZ/';
-      while (names.some((n) => n.startsWith(folder + candidate + '.')))
-        candidate = stem + '-copie-' + i++;
+      while (taken(candidate)) candidate = stem + '-copie-' + i++;
       asset = candidate;
     }
     const base = baseName();
@@ -998,7 +1064,6 @@
     await invoke('workshop_write', { files });
     edited = { base, json, tex: result.tex, model: merged, conflict: false };
     savedSignature = signature(result);
-    discardPending = false;
     workshopNotice = 'Enregistré : ' + base + '.tex';
     await refresh();
   }
@@ -1039,7 +1104,7 @@
       onsaved();
     }
     workshopBusy = false;
-    leaveWorkshop(true);
+    finishWorkshop();
     await refresh();
     onopenfile();
     await tick();
@@ -1066,11 +1131,13 @@
       } else {
         previewBytes = null;
         drawer = 'diagnostics';
+        drawerCollapsed = false;
         workshopNotice = 'La compilation de l’aperçu a échoué.';
       }
     } catch (e) {
       previewLog = String(e);
       drawer = 'diagnostics';
+      drawerCollapsed = false;
       workshopNotice = 'La compilation de l’aperçu a échoué.';
       previewBytes = null;
     } finally {
@@ -1089,6 +1156,7 @@
     });
   });
   onDestroy(() => {
+    leaveResolve?.(false);
     clearTimeout(timer);
     completionSources.clear();
     linter?.dispose();
@@ -1099,7 +1167,7 @@
 
 <svelte:window
   onbeforeunload={(e) => {
-    if (content !== original || dirtyWorkshop) {
+    if (content !== original || dirtyWorkshop || workshopBusy) {
       e.preventDefault();
       e.returnValue = '';
     }
@@ -1438,6 +1506,7 @@
       >
         {previewBusy ? 'Compilation…' : 'Compiler l’aperçu'}
       </button>
+      <HelpCenter initial={workshopKind === 'table' ? 'table' : 'tikz'} />
       <button
         aria-label="Fermer l’atelier"
         onclick={() => leaveWorkshop()}
@@ -1447,21 +1516,45 @@
       </button>
     </header>
     <div class="workshop-body" class:with-preview={previewOpen}>
-      <div class="workshop-canvas" inert={workshopBusy}>
+      <div
+        class="workshop-canvas"
+        bind:this={workshopCanvas}
+        inert={workshopBusy}
+        style={`--workshop-code-height:${drawerHeight}px`}
+      >
         {#if workshopKind === 'table'}<TableEditor bind:rows bind:format />{:else}<TikzEditor
             bind:items
             bind:arrows
             bind:stroke
           />{/if}
-        <div class="workshop-drawer">
+        {#if !drawerCollapsed}<button
+            class="workshop-drawer-handle"
+            aria-label="Ajuster la hauteur du code"
+            title="Glisser, flèches haut/bas ou double-clic pour réinitialiser"
+            onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+            onpointermove={dragDrawer}
+            onkeydown={resizeDrawerKey}
+            ondblclick={() => resizeDrawer(185)}
+          ></button>{/if}
+        <div class="workshop-drawer" class:collapsed={drawerCollapsed}>
           <div class="workshop-drawer-tabs" role="tablist" aria-label="Code et diagnostics">
-            <button role="tab" aria-selected={drawer === 'code'} onclick={() => (drawer = 'code')}>
+            <button
+              role="tab"
+              aria-selected={drawer === 'code'}
+              onclick={() => {
+                drawer = 'code';
+                drawerCollapsed = false;
+              }}
+            >
               Code LaTeX
             </button>
             <button
               role="tab"
               aria-selected={drawer === 'diagnostics'}
-              onclick={() => (drawer = 'diagnostics')}
+              onclick={() => {
+                drawer = 'diagnostics';
+                drawerCollapsed = false;
+              }}
             >
               Diagnostics
             </button>
@@ -1472,30 +1565,29 @@
               >
                 {copied || 'Copier le code'}
               </button>{/if}
+            <button
+              class="workshop-drawer-toggle"
+              aria-expanded={!drawerCollapsed}
+              onclick={() => (drawerCollapsed = !drawerCollapsed)}
+            >
+              {drawerCollapsed ? 'Afficher le code' : 'Réduire le code'}
+            </button>
           </div>
-          <pre>{drawer === 'code'
-              ? source || 'Complétez le modèle pour générer le code.'
-              : previewLog || 'Aucun diagnostic. Compilez l’aperçu.'}</pre>
+          {#if !drawerCollapsed}<pre>{drawer === 'code'
+                ? source || 'Aucun code généré.'
+                : previewLog || 'Aucun diagnostic.'}</pre>{/if}
         </div>
       </div>
       {#if previewOpen}<aside class="workshop-preview">
           <header>
             <h3>Aperçu compilé isolé</h3>
           </header>
-          {#if previewStale}<small>
-              Le modèle a changé. Recompilez pour actualiser l’aperçu.
-            </small>{/if}
-          {#if previewBytes}<PdfPreview
-              data={previewBytes}
-              marks={[]}
-              onsource={() => {}}
-            />{:else}<div class="workshop-empty">
+          {#if previewStale}<small> Aperçu à actualiser. </small>{/if}
+          {#if previewBytes}<WorkshopPdfPreview data={previewBytes} />{:else}<div
+              class="workshop-empty"
+            >
               <Icon name="file" />
               <p>{previewBusy ? 'Compilation du modèle seul…' : 'Aucun PDF compilé'}</p>
-              <small>
-                Tectonic compile le modèle seul, dans un document article indépendant. Le style du
-                document maître peut différer.
-              </small>
             </div>{/if}
           {#if previewLog && !previewBytes && !previewBusy}<button
               disabled={workshopBusy}
@@ -1506,13 +1598,6 @@
         </aside>{/if}
     </div>
     {#if workshopNotice}<p role="status" class="workshop-status">{workshopNotice}</p>{/if}
-    {#if discardPending}<div class="workshop-discard">
-        <button onclick={() => leaveWorkshop(true)}>Abandonner les modifications</button><button
-          onclick={() => (discardPending = false)}
-        >
-          Continuer l’édition
-        </button>
-      </div>{/if}
     <footer class="workshop-footer">
       <span>
         {workshopKind === 'table'
@@ -1520,14 +1605,14 @@
           : items.length + ' formes'}
       </span>
       <button
-        disabled={!generated || workshopBusy || previewBusy}
-        onclick={() => void workshopAction(() => saveWorkshop(true))}
+        disabled={workshopBusy || previewBusy}
+        onclick={() => void workshopAction(() => saveWorkshop(true), true)}
       >
         Enregistrer sous
       </button>
       <button
-        disabled={!generated || workshopBusy || previewBusy}
-        onclick={() => void workshopAction(() => saveWorkshop())}
+        disabled={workshopBusy || previewBusy}
+        onclick={() => void workshopAction(() => saveWorkshop(), true)}
       >
         Enregistrer
       </button>
@@ -1704,6 +1789,103 @@
     </div>
   </dialog>{/if}
 
+{#if discardPending || workshopError || sourceError}
+  <dialog
+    use:modal
+    class="atelier safety-dialog"
+    class:critical={!!(workshopError || sourceError)}
+    aria-labelledby="safety-title"
+    oncancel={(e) => {
+      e.preventDefault();
+      if (workshopBusy) return;
+      if (discardPending) cancelLeave();
+      else {
+        workshopError = '';
+        sourceError = '';
+      }
+    }}
+  >
+    <header>
+      <h2 id="safety-title">
+        {#if workshopError || sourceError}<span class="critical-symbol" aria-hidden="true">
+            !
+          </span>{/if}
+        {workshopError || sourceError ? 'Action impossible' : 'Modifications non enregistrées'}
+      </h2>
+      <button
+        aria-label="Fermer le message"
+        disabled={workshopBusy}
+        onclick={() => {
+          if (discardPending) cancelLeave();
+          else {
+            workshopError = '';
+            sourceError = '';
+          }
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </header>
+    <div class="atelier-body">
+      {#if discardPending}
+        <p>Enregistrer « {asset} » avant de quitter l’atelier ?</p>
+        <p>
+          Quitter sans enregistrer perd uniquement les modifications depuis le dernier
+          enregistrement. Les fichiers déjà enregistrés sont conservés.
+        </p>
+      {/if}
+      {#if workshopError || sourceError}
+        <p role="alert" class="safety-error">{workshopError || sourceError}</p>
+        <p class="safety-preserved"><strong>Vos modifications restent disponibles.</strong></p>
+        <p>
+          {workshopErrorCanCopy && workshopError
+            ? 'Choisissez un autre nom ou enregistrez une copie.'
+            : 'Corrigez le problème puis réessayez.'}
+        </p>
+      {/if}
+      <div class="safety-actions">
+        {#if discardPending}
+          <button
+            disabled={workshopBusy}
+            onclick={() => void chooseLeave('discard')}
+            class="danger-action"
+          >
+            Quitter sans enregistrer
+          </button>
+          {#if workshopError && workshopErrorCanCopy}
+            <button disabled={workshopBusy || !generated} onclick={() => void chooseLeave('copy')}>
+              Enregistrer une copie et quitter
+            </button>
+          {/if}
+          <button disabled={workshopBusy} onclick={cancelLeave}>Continuer l’édition</button>
+          <button class="solid" disabled={workshopBusy} onclick={() => void chooseLeave('save')}>
+            {workshopBusy ? 'Enregistrement…' : 'Enregistrer et quitter'}
+          </button>
+        {:else}
+          <button
+            disabled={workshopBusy}
+            onclick={() => {
+              workshopError = '';
+              sourceError = '';
+            }}
+          >
+            Continuer l’édition
+          </button>
+          {#if workshopError && workshopErrorCanCopy}
+            <button
+              class="solid"
+              disabled={workshopBusy || !generated}
+              onclick={() => void workshopAction(() => saveWorkshop(true), true)}
+            >
+              Enregistrer une copie
+            </button>
+          {/if}
+        {/if}
+      </div>
+    </div>
+  </dialog>
+{/if}
+
 <style>
   dialog.compact {
     width: min(470px, 94vw);
@@ -1785,5 +1967,96 @@
     max-height: 180px;
     background: var(--soft);
     padding: 12px;
+  }
+
+  .safety-dialog {
+    width: min(550px, 92vw);
+  }
+  .safety-dialog .atelier-body {
+    gap: 12px;
+  }
+  .safety-dialog p {
+    margin: 0;
+    line-height: 1.5;
+  }
+  /* Critical alerts use a solid, high-contrast red surface in both themes.
+     The ordinary unsaved-draft question remains a neutral confirmation. */
+  dialog.safety-dialog.critical {
+    color: #fff4f5;
+    background: #9b1c31;
+    border: 1px solid #f48b96;
+    box-shadow: 0 18px 64px #310007b3;
+  }
+  .safety-dialog.critical header {
+    color: inherit;
+    background: transparent;
+    border-bottom: 1px solid #ffffff48;
+  }
+  .safety-dialog.critical h2 {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    color: #fff;
+  }
+  .critical-symbol {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 28px;
+    height: 28px;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    font-size: 19px;
+    font-weight: 800;
+  }
+  .safety-error {
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .safety-preserved {
+    color: #fff4f5;
+  }
+  .safety-dialog.critical .atelier-body {
+    background: transparent;
+    padding-top: 20px;
+  }
+  .safety-dialog.critical .safety-actions {
+    padding-top: 14px;
+    margin-top: 4px;
+    border-top: 1px solid #ffffff48;
+  }
+  .safety-dialog.critical button {
+    background: #761326;
+    color: #fff;
+    border-color: #ffb6bf;
+  }
+  .safety-dialog.critical button:hover:not(:disabled) {
+    background: #5d0d1b;
+  }
+  .safety-dialog.critical button.solid {
+    background: #fff4f5;
+    color: #741326;
+    border-color: #fff;
+    font-weight: 700;
+  }
+  .safety-dialog.critical button.solid:hover:not(:disabled) {
+    background: #fff;
+  }
+  .safety-dialog.critical button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 3px;
+  }
+  .safety-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .danger-action {
+    color: var(--error);
+    border-color: var(--error);
+    margin-inline-end: auto;
   }
 </style>

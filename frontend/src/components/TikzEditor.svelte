@@ -1,10 +1,15 @@
 <script lang="ts">
-  import { flushSync } from 'svelte';
+  import { flushSync, onMount } from 'svelte';
   import {
     alignShapes,
     anchorPoint,
     connections,
     deleteShapes,
+    defaultRoute,
+    insertWaypoint,
+    linkGeometry,
+    moveRouteHandle,
+    translateRoute,
     resolveLink,
     shapeSize,
     type Anchor,
@@ -14,6 +19,8 @@
     type Shape,
     type Stroke,
     type Link,
+    type LinkRoute,
+    type RoutingMode,
   } from '../lib/tikz-assets';
 
   type Point = { x: number; y: number };
@@ -23,6 +30,7 @@
   type Drag =
     | { kind: 'move'; origin: Point; initial: Point[]; before: Snapshot; anchor: number }
     | { kind: 'resize'; index: number; opposite: Point; corner: Corner; before: Snapshot }
+    | { kind: 'route'; edge: number; index: number; before: Snapshot }
     | { kind: 'pan'; client: Point; start: Point }
     | { kind: 'select'; start: Point; end: Point; prior: number[] }
     | { kind: 'connect'; from: number; anchor: Anchor; start: Point; end: Point };
@@ -50,8 +58,16 @@
   let labelField = $state<HTMLInputElement>();
   let drag = $state<Drag | undefined>();
   let guide = $state<{ x?: number; y?: number }>({});
-  const W = 560,
-    H = 310;
+  const W = 560;
+  let H = $state(310);
+  onMount(() => {
+    const observer = new ResizeObserver(() => {
+      const { width, height } = board.getBoundingClientRect();
+      if (width > 0 && height > 0) H = Math.max(40, (W * height) / width);
+    });
+    observer.observe(board);
+    return () => observer.disconnect();
+  });
   const tools: { id: Tool; label: string; icon: string; shortcut: string }[] = [
     { id: 'select', label: 'Sélectionner', icon: 'M5 3l14 11-7 1-3 6-4-18z', shortcut: 'V' },
     {
@@ -65,6 +81,23 @@
     { id: 'diamond', label: 'Losange', icon: 'M12 2 22 12 12 22 2 12z', shortcut: 'D' },
     { id: 'text', label: 'Texte', icon: 'M4 5h16M12 5v14M8 19h8', shortcut: 'T' },
     { id: 'connect', label: 'Connecteur', icon: 'M3 12h18m-7-7 7 7-7 7', shortcut: 'L' },
+  ];
+  const routeTools: { id: RoutingMode; label: string; icon: string }[] = [
+    { id: 'straight', label: 'Tracé droit', icon: 'M3 18 21 6' },
+    { id: 'polyline', label: 'Tracé à segments libres', icon: 'M3 18 9 6 15 15 21 6' },
+    { id: 'orthogonal', label: 'Tracé coudé à 90°', icon: 'M3 18h9V6h9' },
+    { id: 'curve', label: 'Tracé courbe de Bézier', icon: 'M3 18C21 18 3 6 21 6' },
+  ];
+  const directionTools: { id: Direction; label: string; icon: string }[] = [
+    { id: '-', label: 'Ligne sans flèche', icon: 'M3 12h18' },
+    { id: '->', label: 'Flèche directe', icon: 'M3 12h18m-6-6 6 6-6 6' },
+    { id: '<-', label: 'Flèche inverse', icon: 'M21 12H3m6-6-6 6 6 6' },
+    { id: '<->', label: 'Flèche double', icon: 'M3 12h18m-6-6 6 6-6 6M9 6l-6 6 6 6' },
+  ];
+  const tipTools: { id: ArrowTip; label: string; icon: string }[] = [
+    { id: 'default', label: 'Pointe standard', icon: 'M12 7 21 12 12 17Z' },
+    { id: 'latex', label: 'Pointe Latex', icon: 'M11 5 21 12 11 19 13 12Z' },
+    { id: 'stealth', label: 'Pointe Stealth', icon: 'M9 6 21 12 9 18 14 12Z' },
   ];
   const anchorNames: Anchor[] = ['auto', 'north', 'east', 'south', 'west'];
   const anchorLabel: Record<Anchor, string> = {
@@ -214,6 +247,79 @@
       setLinks(links.map((link, i) => (i === edgeIndex ? { ...link, ...patch } : link))),
     );
   }
+  function setRoute(route: LinkRoute | undefined) {
+    if (!edge) return;
+    transact(() =>
+      setLinks(
+        links.map((l, i) => {
+          if (i !== edgeIndex) return l;
+          const next = { ...l };
+          if (route) next.route = route;
+          else delete next.route;
+          return next;
+        }),
+      ),
+    );
+  }
+  function routingMode(mode: RoutingMode) {
+    if (!edge || (edge.route?.type ?? 'straight') === mode) return;
+    chooseTool('select');
+    setRoute(defaultRoute(mode, required(items[edge.from]), required(items[edge.to]), edge));
+  }
+  function setRouteAxis(axis: 'x' | 'y') {
+    if (!edge || edge.route?.type !== 'orthogonal') return;
+    const handle = required(
+      linkGeometry(required(items[edge.from]), required(items[edge.to]), edge).handles[0],
+    );
+    setRoute({ type: 'orthogonal', axis, position: bounded(handle[axis]) });
+  }
+  function editHandle(index: number, coordinate: 'x' | 'y', cmValue: number) {
+    if (!edge?.route || !Number.isFinite(cmValue)) return;
+    const handle = required(
+      linkGeometry(required(items[edge.from]), required(items[edge.to]), edge).handles[index],
+    );
+    setRoute(
+      moveRouteHandle(edge.route, index, { ...handle, [coordinate]: bounded(cmValue * 40) }),
+    );
+  }
+  function addWaypointAt(p?: Point) {
+    if (!edge) return;
+    const a = required(items[edge.from]),
+      b = required(items[edge.to]);
+    const g = linkGeometry(a, b, edge);
+    setRoute(insertWaypoint(a, b, edge, p ?? g.labelAt));
+  }
+  function removeWaypoint(index: number) {
+    if (edge?.route?.type !== 'polyline') return;
+    const points = edge.route.points.filter((_, i) => i !== index);
+    setRoute(points.length ? { type: 'polyline', points } : undefined);
+  }
+  function beginRouteHandle(e: PointerEvent, index: number) {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.button !== 0 || !edge?.route) return;
+    board.focus();
+    drag = { kind: 'route', edge: edgeIndex, index, before: snapshot() };
+    board.setPointerCapture(e.pointerId);
+  }
+  function handleKey(e: KeyboardEvent, index: number, handle: Point) {
+    if (!edge?.route) return;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      setRoute(moveRouteHandle(edge.route, index, { x: handle.x + dx, y: handle.y + dy }));
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      e.stopPropagation();
+      removeWaypoint(index);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
   function removeSelected() {
     if (!selected.length && edgeIndex < 0) return;
     transact(() => {
@@ -240,7 +346,12 @@
       }));
       const copyLinks = links
         .filter((l) => map.has(l.from) && map.has(l.to))
-        .map((l) => ({ ...l, from: required(map.get(l.from)), to: required(map.get(l.to)) }));
+        .map((l) => ({
+          ...l,
+          from: required(map.get(l.from)),
+          to: required(map.get(l.to)),
+          ...(l.route && { route: translateRoute(l.route, 20, 20) }),
+        }));
       setLinks([...links, ...copyLinks]);
       items = [...items, ...copy];
       selected = Array.from({ length: copy.length }, (_, i) => before + i);
@@ -263,10 +374,25 @@
       pan = { x: 0, y: 0 };
       return;
     }
-    const left = Math.min(...items.map((it) => it.x - shapeSize(it).width / 2));
-    const right = Math.max(...items.map((it) => it.x + shapeSize(it).width / 2));
-    const top = Math.min(...items.map((it) => it.y - shapeSize(it).height / 2));
-    const bottom = Math.max(...items.map((it) => it.y + shapeSize(it).height / 2));
+    const handles = links.flatMap(
+      (l) => linkGeometry(required(items[l.from]), required(items[l.to]), l).handles,
+    );
+    const left = Math.min(
+      ...items.map((it) => it.x - shapeSize(it).width / 2),
+      ...handles.map((p) => p.x),
+    );
+    const right = Math.max(
+      ...items.map((it) => it.x + shapeSize(it).width / 2),
+      ...handles.map((p) => p.x),
+    );
+    const top = Math.min(
+      ...items.map((it) => it.y - shapeSize(it).height / 2),
+      ...handles.map((p) => p.y),
+    );
+    const bottom = Math.max(
+      ...items.map((it) => it.y + shapeSize(it).height / 2),
+      ...handles.map((p) => p.y),
+    );
     zoom = Math.max(0.25, Math.min(4, W / (right - left + 80), H / (bottom - top + 80)));
     pan = { x: (left + right - W / zoom) / 2, y: (top + bottom - H / zoom) / 2 };
   }
@@ -367,6 +493,14 @@
       };
     } else if (d.kind === 'select' || d.kind === 'connect') {
       d.end = p;
+    } else if (d.kind === 'route') {
+      const current = links[d.edge];
+      if (!current?.route) return;
+      const next = moveRouteHandle(current.route, d.index, {
+        x: snapValue(p.x),
+        y: snapValue(p.y),
+      });
+      setLinks(links.map((l, i) => (i === d.edge ? { ...l, route: next } : l)));
     } else if (d.kind === 'move') {
       const start = required(d.initial[d.anchor]);
       let x = snapValue(start.x + p.x - d.origin.x),
@@ -396,6 +530,20 @@
             }
           : it,
       );
+      // A group move translates its internal routes along with the objects.
+      const previous = connections(d.before.items.length, d.before.stroke.links);
+      if (
+        d.before.arrows &&
+        previous.some((l) => l.route && selected.includes(l.from) && selected.includes(l.to))
+      ) {
+        setLinks(
+          previous.map((l) =>
+            l.route && selected.includes(l.from) && selected.includes(l.to)
+              ? { ...l, route: translateRoute(l.route, dx, dy) }
+              : l,
+          ),
+        );
+      }
     } else {
       const shape = required(items[d.index]);
       const sx = d.corner.endsWith('w') ? -1 : 1,
@@ -459,7 +607,7 @@
   function finishPointer(e: PointerEvent) {
     if (!drag) return;
     const d = drag;
-    if (d.kind === 'move' || d.kind === 'resize') {
+    if (d.kind === 'move' || d.kind === 'resize' || d.kind === 'route') {
       flushSync();
       remember(d.before);
     } else if (d.kind === 'select') {
@@ -498,7 +646,8 @@
     if (board.hasPointerCapture(e.pointerId)) board.releasePointerCapture(e.pointerId);
   }
   function cancelPointer() {
-    if (drag?.kind === 'move' || drag?.kind === 'resize') restore(drag.before);
+    if (drag?.kind === 'move' || drag?.kind === 'resize' || drag?.kind === 'route')
+      restore(drag.before);
     drag = undefined;
     guide = {};
   }
@@ -577,6 +726,14 @@
         items = items.map((it, i) =>
           selected.includes(i) ? { ...it, x: bounded(it.x + dx), y: bounded(it.y + dy) } : it,
         );
+        if (links.some((l) => l.route && selected.includes(l.from) && selected.includes(l.to)))
+          setLinks(
+            links.map((l) =>
+              l.route && selected.includes(l.from) && selected.includes(l.to)
+                ? { ...l, route: translateRoute(l.route, dx, dy) }
+                : l,
+            ),
+          );
       });
       return;
     }
@@ -638,72 +795,144 @@
         ×
       </button>
     </div>
-    <div class="group">
-      <button
-        aria-label="Aligner à gauche"
-        title="Aligner à gauche"
-        disabled={selected.length < 2}
-        onclick={() => align('left')}
-      >
-        ⇤
-      </button>
-      <button
-        aria-label="Aligner en colonne"
-        title="Aligner en colonne"
-        disabled={selected.length < 2}
-        onclick={() => align('center')}
-      >
-        │
-      </button>
-      <button
-        aria-label="Aligner à droite"
-        title="Aligner à droite"
-        disabled={selected.length < 2}
-        onclick={() => align('right')}
-      >
-        ⇥
-      </button>
-      <button
-        aria-label="Aligner en haut"
-        title="Aligner en haut"
-        disabled={selected.length < 2}
-        onclick={() => align('top')}
-      >
-        ↟
-      </button>
-      <button
-        aria-label="Aligner en ligne"
-        title="Aligner en ligne"
-        disabled={selected.length < 2}
-        onclick={() => align('middle')}
-      >
-        ─
-      </button>
-      <button
-        aria-label="Aligner en bas"
-        title="Aligner en bas"
-        disabled={selected.length < 2}
-        onclick={() => align('bottom')}
-      >
-        ↡
-      </button>
-      <button
-        aria-label="Distribuer horizontalement"
-        title="Distribuer horizontalement"
-        disabled={selected.length < 3}
-        onclick={() => align('distribute-x')}
-      >
-        ↔
-      </button>
-      <button
-        aria-label="Distribuer verticalement"
-        title="Distribuer verticalement"
-        disabled={selected.length < 3}
-        onclick={() => align('distribute-y')}
-      >
-        ↕
-      </button>
-    </div>
+    {#if edge && edgeStyle}
+      <div class="group edge-tools" role="group" aria-label="Type de tracé">
+        {#each routeTools as item (item.id)}
+          <button
+            title={item.label}
+            aria-label={item.label}
+            aria-pressed={(edge.route?.type ?? 'straight') === item.id}
+            onclick={() => routingMode(item.id)}
+          >
+            <svg
+              aria-hidden="true"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d={item.icon} />
+            </svg>
+          </button>
+        {/each}
+      </div>
+      <div class="group edge-tools" role="group" aria-label="Sens de la flèche">
+        {#each directionTools as item (item.id)}
+          <button
+            title={item.label}
+            aria-label={item.label}
+            aria-pressed={edgeStyle.direction === item.id}
+            onclick={() => updateEdge({ direction: item.id })}
+          >
+            <svg
+              aria-hidden="true"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d={item.icon} />
+            </svg>
+          </button>
+        {/each}
+      </div>
+      <div class="group edge-tools" role="group" aria-label="Type de flèche">
+        {#each tipTools as item (item.id)}
+          <button
+            title={item.label}
+            aria-label={item.label}
+            aria-pressed={edgeStyle.tip === item.id}
+            onclick={() => updateEdge({ tip: item.id })}
+          >
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M3 12h12"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+              <path d={item.icon} />
+            </svg>
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <div class="group">
+        <button
+          aria-label="Aligner à gauche"
+          title="Aligner à gauche"
+          disabled={selected.length < 2}
+          onclick={() => align('left')}
+        >
+          ⇤
+        </button>
+        <button
+          aria-label="Aligner en colonne"
+          title="Aligner en colonne"
+          disabled={selected.length < 2}
+          onclick={() => align('center')}
+        >
+          │
+        </button>
+        <button
+          aria-label="Aligner à droite"
+          title="Aligner à droite"
+          disabled={selected.length < 2}
+          onclick={() => align('right')}
+        >
+          ⇥
+        </button>
+        <button
+          aria-label="Aligner en haut"
+          title="Aligner en haut"
+          disabled={selected.length < 2}
+          onclick={() => align('top')}
+        >
+          ↟
+        </button>
+        <button
+          aria-label="Aligner en ligne"
+          title="Aligner en ligne"
+          disabled={selected.length < 2}
+          onclick={() => align('middle')}
+        >
+          ─
+        </button>
+        <button
+          aria-label="Aligner en bas"
+          title="Aligner en bas"
+          disabled={selected.length < 2}
+          onclick={() => align('bottom')}
+        >
+          ↡
+        </button>
+        <button
+          aria-label="Distribuer horizontalement"
+          title="Distribuer horizontalement"
+          disabled={selected.length < 3}
+          onclick={() => align('distribute-x')}
+        >
+          ↔
+        </button>
+        <button
+          aria-label="Distribuer verticalement"
+          title="Distribuer verticalement"
+          disabled={selected.length < 3}
+          onclick={() => align('distribute-y')}
+        >
+          ↕
+        </button>
+      </div>
+    {/if}
     <div class="group zoomtools">
       <button
         aria-label="Grille magnétique"
@@ -810,21 +1039,10 @@
               fill="url(#tikz-grid)"
               pointer-events="none"
             />{/if}
-          {#if !items.length}<text
-              x={pan.x + W / zoom / 2}
-              y={pan.y + H / zoom / 2}
-              text-anchor="middle"
-              fill="#6f7b91"
-              font-size={12 / zoom}
-              pointer-events="none"
-            >
-              Choisissez une forme pour commencer
-            </text>{/if}
           {#each links as link, i (i)}
             {@const a = required(items[link.from])}
             {@const b = required(items[link.to])}
-            {@const start = anchorPoint(a, b, link.fromAnchor)}
-            {@const end = anchorPoint(b, a, link.toAnchor)}
+            {@const geometry = linkGeometry(a, b, link)}
             {@const s = resolveLink(link, stroke)}
             <g
               role="button"
@@ -844,29 +1062,26 @@
                   selectEdge(i);
                 }
               }}
+              ondblclick={(e) => {
+                e.stopPropagation();
+                if (tool !== 'pan' && (!link.route || link.route.type === 'polyline')) {
+                  selectEdge(i);
+                  flushSync();
+                  addWaypointAt(point(e));
+                }
+              }}
             >
-              <line
-                x1={start.x}
-                y1={start.y}
-                x2={end.x}
-                y2={end.y}
-                stroke="transparent"
-                stroke-width={12 / zoom}
-              />
-              {#if edgeIndex === i}<line
-                  x1={start.x}
-                  y1={start.y}
-                  x2={end.x}
-                  y2={end.y}
+              <path d={geometry.path} fill="none" stroke="transparent" stroke-width={12 / zoom} />
+              {#if edgeIndex === i}<path
+                  d={geometry.path}
+                  fill="none"
                   stroke="#a9b4ff"
                   stroke-width={s.weight * 1.5 + 5 / zoom}
                   pointer-events="none"
                 />{/if}
-              <line
-                x1={start.x}
-                y1={start.y}
-                x2={end.x}
-                y2={end.y}
+              <path
+                d={geometry.path}
+                fill="none"
                 stroke={s.color}
                 stroke-width={s.weight * 1.4}
                 stroke-dasharray={dashArray[s.lineStyle]}
@@ -875,8 +1090,8 @@
                 pointer-events="none"
               />
               {#if link.label}<text
-                  x={(start.x + end.x) / 2}
-                  y={(start.y + end.y) / 2 + (link.labelSide === 'below' ? 13 : -7)}
+                  x={geometry.labelAt.x}
+                  y={geometry.labelAt.y + (link.labelSide === 'below' ? 13 : -7)}
                   text-anchor="middle"
                   font-size="10"
                   fill="#1e293b"
@@ -1023,6 +1238,43 @@
               {/each}
             {/if}
           {/each}
+          {#if edge?.route && tool === 'select'}
+            {@const g = linkGeometry(required(items[edge.from]), required(items[edge.to]), edge)}
+            {#if edge.route.type === 'curve'}
+              {#each [[g.start, required(g.handles[0])], [g.end, required(g.handles[1])]] as pair, i (i)}
+                <line
+                  x1={required(pair[0]).x}
+                  y1={required(pair[0]).y}
+                  x2={required(pair[1]).x}
+                  y2={required(pair[1]).y}
+                  stroke="#5568de"
+                  stroke-width={1 / zoom}
+                  stroke-dasharray="3 3"
+                  pointer-events="none"
+                />
+              {/each}
+            {/if}
+            {#each g.handles as handle, i (i)}
+              <circle
+                cx={handle.x}
+                cy={handle.y}
+                r={5 / zoom}
+                fill="#fff"
+                stroke="#5568de"
+                stroke-width={1.8 / zoom}
+                class="route-handle"
+                role="button"
+                tabindex="0"
+                aria-label={edge.route.type === 'orthogonal'
+                  ? 'Déplacer le coude'
+                  : edge.route.type === 'curve'
+                    ? 'Poignée de courbe ' + (i + 1)
+                    : 'Point du tracé ' + (i + 1)}
+                onpointerdown={(e) => beginRouteHandle(e, i)}
+                onkeydown={(e) => handleKey(e, i, handle)}
+              />
+            {/each}
+          {/if}
           {#if drag?.kind === 'select'}
             <rect
               x={Math.min(drag.start.x, drag.end.x)}
@@ -1076,17 +1328,9 @@
               ? ''
               : 's'}
           </span>
-          <span>
-            {tool === 'connect'
-              ? pendingFrom
-                ? 'Choisissez la destination'
-                : 'Glissez entre deux objets, ou cliquez deux fois'
-              : tool === 'select'
-                ? 'Maj + clic : sélection multiple'
-                : tool === 'pan'
-                  ? 'Glissez pour déplacer la vue'
-                  : 'Cliquez pour placer la forme'}
-          </span>
+          {#if tool === 'connect' && pendingFrom}
+            <span>Départ : forme {pendingFrom.index + 1}</span>
+          {/if}
         </div>
       </div>
     </div>
@@ -1224,6 +1468,94 @@
       {:else if edge && edgeStyle}
         <div class="inspector-fields">
           <small>Forme {edge.from + 1} → forme {edge.to + 1}</small>
+          {#if edge.route}
+            <details class="route-details">
+              <summary>
+                Points du tracé <span>
+                  {edge.route.type === 'orthogonal' ? 1 : edge.route.points.length}
+                </span>
+              </summary>
+              <div class="route-fields">
+                {#if edge.route?.type === 'orthogonal'}
+                  <label>
+                    Direction du coude <select
+                      aria-label="Direction du coude"
+                      value={edge.route.axis}
+                      onchange={(e) => setRouteAxis(e.currentTarget.value as 'x' | 'y')}
+                    >
+                      <option value="x">Segment central vertical</option>
+                      <option value="y">Segment central horizontal</option>
+                    </select>
+                  </label>
+                  <label>
+                    {edge.route.axis === 'x' ? 'X' : 'Y'} du coude (cm)
+                    <input
+                      type="number"
+                      aria-label="Position du coude (cm)"
+                      step="0.25"
+                      value={displayCm(edge.route.position * (edge.route.axis === 'y' ? -1 : 1))}
+                      onchange={(e) => {
+                        if (
+                          edge?.route?.type === 'orthogonal' &&
+                          Number.isFinite(e.currentTarget.valueAsNumber)
+                        )
+                          setRoute({
+                            ...edge.route,
+                            position: bounded(
+                              e.currentTarget.valueAsNumber *
+                                40 *
+                                (edge.route.axis === 'y' ? -1 : 1),
+                            ),
+                          });
+                      }}
+                    />
+                  </label>
+                {:else if edge.route && (edge.route.type === 'polyline' || edge.route.type === 'curve')}
+                  {#each edge.route.points as handle, i (i)}
+                    <div class="route-point">
+                      <strong>{edge.route.type === 'curve' ? 'Poignée ' : 'Point '}{i + 1}</strong>
+                      {#if edge.route.type === 'polyline'}<button
+                          class="remove-point"
+                          aria-label={'Supprimer le point ' + (i + 1)}
+                          title={'Supprimer le point ' + (i + 1)}
+                          onclick={() => removeWaypoint(i)}
+                        >
+                          ×
+                        </button>{/if}
+                      <div class="pair">
+                        <label>
+                          X (cm)<input
+                            aria-label={'X du point ' + (i + 1) + ' (cm)'}
+                            type="number"
+                            step="0.25"
+                            value={displayCm(handle.x)}
+                            onchange={(e) => editHandle(i, 'x', e.currentTarget.valueAsNumber)}
+                          />
+                        </label>
+                        <label>
+                          Y (cm)<input
+                            aria-label={'Y du point ' + (i + 1) + ' (cm)'}
+                            type="number"
+                            step="0.25"
+                            value={displayCm(-handle.y)}
+                            onchange={(e) => editHandle(i, 'y', -e.currentTarget.valueAsNumber)}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  {/each}
+                  {#if edge.route.type === 'polyline'}<button
+                      aria-label="Ajouter un point au tracé"
+                      disabled={edge.route.points.length >= 32}
+                      onclick={() => addWaypointAt()}
+                    >
+                      ＋ Ajouter un point
+                    </button>{/if}
+                {/if}
+              </div>
+            </details>
+          {/if}
+          <h4>Libellé</h4>
           <label>
             Libellé <input
               maxlength="1000"
@@ -1241,32 +1573,7 @@
               <option value="above">Au-dessus</option><option value="below">Au-dessous</option>
             </select>
           </label>
-          <label>
-            Sens <select
-              aria-label="Sens"
-              value={edgeStyle.direction}
-              onchange={(e) => updateEdge({ direction: e.currentTarget.value as Direction })}
-            >
-              <option value="->">→ Direct</option><option value="<-">← Inverse</option><option
-                value="<->"
-              >
-                ↔ Double
-              </option><option value="-">— Ligne</option>
-            </select>
-          </label>
-          <label>
-            Type de flèche <select
-              aria-label="Type de flèche"
-              value={edgeStyle.tip}
-              onchange={(e) => updateEdge({ tip: e.currentTarget.value as ArrowTip })}
-            >
-              <option value="default">Standard</option><option value="latex">Latex</option><option
-                value="stealth"
-              >
-                Stealth
-              </option>
-            </select>
-          </label>
+          <h4>Style du trait</h4>
           <label>
             Épaisseur du trait <input
               type="number"
@@ -1321,19 +1628,10 @@
       {:else if selected.length > 1}
         <div class="help">
           <strong>{selected.length} objets sélectionnés</strong>
-          <p>Utilisez les commandes d’alignement, de distribution ou déplacez le groupe.</p>
         </div>
       {:else}
         <div class="help">
-          <strong>Un dessin, sans code manuel</strong>
-          <p>
-            Placez des formes, puis reliez-les. Sélectionnez un objet ou un connecteur pour modifier
-            ses propriétés.
-          </p>
-          <p>
-            Maj+clic pour sélectionner plusieurs objets. Les flèches du clavier déplacent la
-            sélection.
-          </p>
+          <strong>Aucune sélection</strong>
         </div>
       {/if}
     </aside>
@@ -1381,6 +1679,11 @@
   .group:last-child {
     border: 0;
     padding-right: 0;
+  }
+  .edge-tools button {
+    display: grid;
+    place-items: center;
+    padding: 0;
   }
   .zoomtools output {
     min-width: 46px;
@@ -1456,6 +1759,55 @@
   }
   .anchor {
     cursor: crosshair;
+  }
+  .route-handle {
+    cursor: move;
+  }
+  .route-handle:focus-visible {
+    outline: 2px solid #5568de;
+  }
+  .route-details {
+    grid-column: 1 / -1;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    min-width: 0;
+  }
+  .route-details summary {
+    cursor: pointer;
+    padding: 7px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .route-details summary span {
+    float: right;
+    font-weight: normal;
+    font-variant-numeric: tabular-nums;
+  }
+  .route-fields {
+    display: grid;
+    gap: 8px;
+    padding: 7px;
+    border-top: 1px solid var(--line);
+  }
+  .route-fields > button {
+    font-size: 12px;
+  }
+  .route-point {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 6px;
+  }
+  .route-point .pair {
+    grid-column: 1/-1;
+  }
+  .remove-point {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 2px;
   }
   .resize-handle {
     cursor: nesw-resize;

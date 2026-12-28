@@ -75,5 +75,29 @@ Exemple minimal v2 :
 }
 ```
 
-Le P0 utilise des liens droits et des libellés littéraux ; il n'interprète pas le
-TikZ arbitraire, les macros ou les bibliothèques spécialisées de dessin.
+Les libellés restent littéraux ; le Studio n'interprète pas le TikZ arbitraire,
+les macros ou les bibliothèques spécialisées de dessin.
+
+### Tracés personnalisés (extension compatible du format v2)
+
+Une liaison sans champ `route` reste droite, avec le même code exporté qu'avant.
+Le champ optionnel peut contenir :
+
+- `{"type":"polyline","points":[{"x":120,"y":40},{"x":160,"y":90}]}` :
+  succession de points libres (1 à 32) ;
+- `{"type":"orthogonal","axis":"x","position":150}` : coude à 90° ;
+  `axis: "x"` signifie un segment central vertical, `axis: "y"` un segment
+  central horizontal ;
+- `{"type":"curve","points":[{"x":100,"y":20},{"x":160,"y":20}]}` :
+  courbe de Bézier à deux poignées.
+
+Les coordonnées sont absolues dans le canevas (40 unités = 1 cm, axe Y orienté
+vers le bas). Les extrémités suivent les points d'ancrage des formes. Un déplacement
+groupé des deux extrémités translate également les points du tracé. L'export
+TikZ utilise les liaisons `--`, des projections orthogonales `|-` ou
+`.. controls ... and ... ..` sans bibliothèque additionnelle.
+Les anciens dessins v1/v2 restent lisibles ; les dessins comportant ces
+nouveaux tracés nécessitent une version du Studio qui les prend en charge.
+Sélectionnez un lien pour choisir le type de tracé, puis glissez les poignées.
+Les coordonnées sont modifiables au clavier dans l'inspecteur ; un double-clic
+sur une liaison droite ou à segments libres ajoute un point libre.

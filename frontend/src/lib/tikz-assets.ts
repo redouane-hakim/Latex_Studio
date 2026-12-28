@@ -5,6 +5,12 @@ export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'dash dot';
 export type Direction = '->' | '<-' | '<->' | '-';
 export type ArrowTip = 'default' | 'latex' | 'stealth';
 export type Anchor = 'auto' | 'north' | 'east' | 'south' | 'west';
+export type Point = { x: number; y: number };
+export type RoutingMode = 'straight' | 'polyline' | 'orthogonal' | 'curve';
+export type LinkRoute =
+  | { type: 'polyline'; points: Point[] }
+  | { type: 'orthogonal'; axis: 'x' | 'y'; position: number }
+  | { type: 'curve'; points: [Point, Point] };
 export type Shape = {
   type: ShapeType;
   x: number;
@@ -31,6 +37,7 @@ export type Link = {
   tip?: ArrowTip;
   label?: string;
   labelSide?: 'above' | 'below';
+  route?: LinkRoute;
 };
 export type Stroke = {
   links?: Link[];
@@ -120,6 +127,29 @@ export function connections(count: number, links?: Link[]): Link[] {
     links ?? Array.from({ length: Math.max(0, count - 1) }, (_, from) => ({ from, to: from + 1 }))
   );
 }
+const validPoint = (p: unknown): p is Point =>
+  record(p) &&
+  Object.keys(p).every((key) => key === 'x' || key === 'y') &&
+  validCoord(p.x) &&
+  validCoord(p.y);
+export function validRoute(route: unknown): route is LinkRoute {
+  if (!record(route)) return false;
+  if (route.type === 'orthogonal')
+    return (
+      Object.keys(route).every((key) => ['type', 'axis', 'position'].includes(key)) &&
+      (route.axis === 'x' || route.axis === 'y') &&
+      validCoord(route.position)
+    );
+  if (route.type !== 'polyline' && route.type !== 'curve') return false;
+  return (
+    Object.keys(route).every((key) => key === 'type' || key === 'points') &&
+    Array.isArray(route.points) &&
+    (route.type === 'curve'
+      ? route.points.length === 2
+      : route.points.length >= 1 && route.points.length <= 32) &&
+    route.points.every(validPoint)
+  );
+}
 export function validLink(link: unknown, count: number): link is Link {
   if (
     !record(link) ||
@@ -138,6 +168,7 @@ export function validLink(link: unknown, count: number): link is Link {
           'tip',
           'label',
           'labelSide',
+          'route',
         ].includes(key),
     ) ||
     (link.type !== undefined && link.type !== 'arrow')
@@ -157,7 +188,8 @@ export function validLink(link: unknown, count: number): link is Link {
     optional(link.color, validColor) &&
     optional(link.tip, (v) => allowed(v, tips)) &&
     optional(link.label, validText) &&
-    optional(link.labelSide, (v) => v === 'above' || v === 'below')
+    optional(link.labelSide, (v) => v === 'above' || v === 'below') &&
+    optional(link.route, validRoute)
   );
 }
 export function defaultStroke(): Stroke {
@@ -209,6 +241,157 @@ export function anchorPoint(
         ? 1 / (Math.abs(dx) / w + Math.abs(dy) / h)
         : 1 / Math.max(Math.abs(dx) / w, Math.abs(dy) / h);
   return { x: x + dx * scale, y: y + dy * scale };
+}
+const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const safeCoord = (n: number) => Math.round(Math.max(-40000, Math.min(40000, n)) * 1000) / 1000;
+const boundedPoint = (p: Point): Point => ({ x: safeCoord(p.x), y: safeCoord(p.y) });
+export function defaultRoute(
+  mode: RoutingMode,
+  a: Shape,
+  b: Shape,
+  link: Link,
+): LinkRoute | undefined {
+  if (mode === 'straight') return undefined;
+  if (mode === 'orthogonal') {
+    const axis = Math.abs(a.x - b.x) >= Math.abs(a.y - b.y) ? 'x' : 'y';
+    return { type: mode, axis, position: safeCoord((a[axis] + b[axis]) / 2) };
+  }
+  const start = anchorPoint(a, b, link.fromAnchor);
+  const end = anchorPoint(b, a, link.toAnchor);
+  const dx = end.x - start.x,
+    dy = end.y - start.y,
+    len = Math.hypot(dx, dy);
+  const offset = Math.min(45, Math.max(20, len / 4));
+  const nx = len ? -dy / len : 0,
+    ny = len ? dx / len : -1;
+  const control = (fraction: number) =>
+    boundedPoint({
+      x: start.x + fraction * dx + nx * offset,
+      y: start.y + fraction * dy + ny * offset,
+    });
+  if (mode === 'polyline') return { type: mode, points: [control(0.5)] };
+  return { type: mode, points: [control(1 / 3), control(2 / 3)] };
+}
+/** Common geometry for drawing, hit-testing, labels and handles. */
+export function linkGeometry(a: Shape, b: Shape, link: Link) {
+  const route = link.route;
+  let fromAnchor = link.fromAnchor ?? 'auto',
+    toAnchor = link.toAnchor ?? 'auto';
+  if (route?.type === 'orthogonal') {
+    // Select facing anchors in the direction of the spine. Manual anchors retain priority.
+    if (fromAnchor === 'auto')
+      fromAnchor =
+        route.axis === 'x'
+          ? route.position >= a.x
+            ? 'east'
+            : 'west'
+          : route.position >= a.y
+            ? 'south'
+            : 'north';
+    if (toAnchor === 'auto')
+      toAnchor =
+        route.axis === 'x'
+          ? route.position >= b.x
+            ? 'east'
+            : 'west'
+          : route.position >= b.y
+            ? 'south'
+            : 'north';
+  }
+  const start = anchorPoint(
+    a,
+    route && 'points' in route ? required(route.points[0]) : b,
+    fromAnchor,
+  );
+  const end = anchorPoint(
+    b,
+    route && 'points' in route ? required(route.points[route.points.length - 1]) : a,
+    toAnchor,
+  );
+  let points: Point[] = [start, end],
+    handles: Point[] = [];
+  let path = 'M ' + start.x + ' ' + start.y;
+  let labelAt = mid(start, end),
+    labelSegment = 0;
+  if (route?.type === 'curve') {
+    const [c1, c2] = route.points;
+    path += ' C ' + c1.x + ' ' + c1.y + ' ' + c2.x + ' ' + c2.y + ' ' + end.x + ' ' + end.y;
+    handles = [c1, c2];
+    labelAt = {
+      x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8,
+      y: (start.y + 3 * c1.y + 3 * c2.y + end.y) / 8,
+    };
+  } else {
+    if (route?.type === 'polyline') {
+      handles = route.points;
+      points = [start, ...handles, end];
+    } else if (route?.type === 'orthogonal') {
+      const p1 =
+        route.axis === 'x' ? { x: route.position, y: start.y } : { x: start.x, y: route.position };
+      const p2 =
+        route.axis === 'x' ? { x: route.position, y: end.y } : { x: end.x, y: route.position };
+      points = [start, p1, p2, end];
+      handles = [mid(p1, p2)];
+    }
+    let maxLength = -1;
+    for (let i = 1; i < points.length; i++) {
+      const last = required(points[i - 1]),
+        current = required(points[i]);
+      path += ' L ' + current.x + ' ' + current.y;
+      const segmentLength = distance(last, current);
+      if (segmentLength > maxLength) {
+        maxLength = segmentLength;
+        labelAt = mid(last, current);
+        labelSegment = i - 1;
+      }
+    }
+  }
+  return { start, end, fromAnchor, toAnchor, points, handles, path, labelAt, labelSegment };
+}
+export function moveRouteHandle(route: LinkRoute, index: number, p: Point): LinkRoute {
+  if (route.type === 'orthogonal') return { ...route, position: safeCoord(p[route.axis]) };
+  if (index < 0 || index >= route.points.length) return route;
+  const points = route.points.map((old, i) => (i === index ? boundedPoint(p) : old));
+  return route.type === 'polyline'
+    ? { type: 'polyline', points }
+    : { type: 'curve', points: [required(points[0]), required(points[1])] };
+}
+export function translateRoute(route: LinkRoute, dx: number, dy: number): LinkRoute {
+  if (route.type === 'orthogonal')
+    return { ...route, position: safeCoord(route.position + (route.axis === 'x' ? dx : dy)) };
+  const points = route.points.map((p) => boundedPoint({ x: p.x + dx, y: p.y + dy }));
+  return route.type === 'polyline'
+    ? { type: 'polyline', points }
+    : { type: 'curve', points: [required(points[0]), required(points[1])] };
+}
+/** Insert a point on the segment closest to the chosen canvas location. */
+export function insertWaypoint(a: Shape, b: Shape, link: Link, p: Point): LinkRoute {
+  const route = link.route;
+  if (route?.type !== 'polyline') return { type: 'polyline', points: [boundedPoint(p)] };
+  if (route.points.length >= 32) return route;
+  const points = linkGeometry(a, b, link).points;
+  let best = Infinity,
+    index = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const start = required(points[i]),
+      end = required(points[i + 1]);
+    const dx = end.x - start.x,
+      dy = end.y - start.y;
+    const t = Math.min(
+      1,
+      Math.max(0, ((p.x - start.x) * dx + (p.y - start.y) * dy) / (dx * dx + dy * dy || 1)),
+    );
+    const d = distance(p, { x: start.x + t * dx, y: start.y + t * dy });
+    if (d < best) {
+      best = d;
+      index = i;
+    }
+  }
+  return {
+    type: 'polyline',
+    points: [...route.points.slice(0, index), boundedPoint(p), ...route.points.slice(index)],
+  };
 }
 export function resolveLink(link: Link, stroke: Stroke) {
   return {
@@ -304,6 +487,7 @@ const newLink = (link: Link) =>
     'tip',
     'label',
     'labelSide',
+    'route',
   ].some((k) => k in link);
 function onlyShape(shape: Shape): Shape {
   const { type, x, y, text, size, width, height, rounded, fill, border, weight, lineStyle } = shape;
@@ -335,6 +519,7 @@ function onlyLink(link: Link): Link {
     tip,
     label,
     labelSide,
+    route,
   } = link;
   return {
     from,
@@ -348,6 +533,7 @@ function onlyLink(link: Link): Link {
     ...(tip !== undefined && { tip }),
     ...(label !== undefined && { label }),
     ...(labelSide !== undefined && { labelSide }),
+    ...(route !== undefined && { route }),
   };
 }
 const escapeLabel = (text: string) =>
@@ -401,7 +587,9 @@ export function drawing(name: string, elements: Shape[], arrows: boolean, stroke
     : '->';
   const nodeAnchor = (i: number, anchor?: Anchor) =>
     `(n${i}${anchor && anchor !== 'auto' ? '.' + anchor : ''})`;
-  const edges = links.map((edge) => {
+  const cm = (n: number) => Number((n / 40).toFixed(5));
+  const coord = (p: Point) => '(' + cm(p.x) + ',' + cm(-p.y) + ')';
+  const edges = links.map((edge, i) => {
     if (!newLink(edge)) return `\\draw[${oldStyle}] (n${edge.from}) -- (n${edge.to});`;
     const style = resolveLink(edge, stroke ?? defaultStroke());
     let direction: string = style.direction;
@@ -416,7 +604,41 @@ export function drawing(name: string, elements: Shape[], arrows: boolean, stroke
     const label = edge.label
       ? ` node[midway,${edge.labelSide ?? 'above'},align=center] {${escapeLabel(edge.label)}}`
       : '';
-    return `\\draw[${options.join(',')}] ${nodeAnchor(edge.from, edge.fromAnchor)} --${label} ${nodeAnchor(edge.to, edge.toAnchor)};`;
+    if (!edge.route)
+      return `\\draw[${options.join(',')}] ${nodeAnchor(edge.from, edge.fromAnchor)} --${label} ${nodeAnchor(edge.to, edge.toAnchor)};`;
+    const g = linkGeometry(required(elements[edge.from]), required(elements[edge.to]), edge);
+    const start = nodeAnchor(edge.from, g.fromAnchor),
+      end = nodeAnchor(edge.to, g.toAnchor);
+    const prefix = `\\draw[${options.join(',')}] ${start}`;
+    if (edge.route.type === 'curve') {
+      const [c1, c2] = edge.route.points;
+      return `${prefix} .. controls ${coord(c1)} and ${coord(c2)} ..${label} ${end};`;
+    }
+    let vertices: string[];
+    let auxiliary = '';
+    if (edge.route.type === 'polyline') {
+      vertices = [...edge.route.points.map(coord), end];
+    } else {
+      // Actual TikZ anchors determine endpoint heights/widths, not approximated
+      // geometry from canvas. The projected corners maintain right angles.
+      const spine = 'lxroute' + i;
+      const axis = edge.route.axis;
+      const source = start.slice(1, -1),
+        target = end.slice(1, -1);
+      auxiliary = `\\coordinate (${spine}) at ${coord(axis === 'x' ? { x: edge.route.position, y: 0 } : { x: 0, y: edge.route.position })};\n`;
+      vertices =
+        axis === 'x'
+          ? [`(${spine} |- ${source})`, `(${spine} |- ${target})`, end]
+          : [`(${source} |- ${spine})`, `(${target} |- ${spine})`, end];
+    }
+    return (
+      auxiliary +
+      prefix +
+      vertices
+        .map((vertex, index) => ' --' + (index === g.labelSegment ? label : '') + ' ' + vertex)
+        .join('') +
+      ';'
+    );
   });
   const packages = ['tikz'];
   const libs = [...libraries];
