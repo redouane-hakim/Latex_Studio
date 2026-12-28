@@ -1,12 +1,12 @@
 # LaTeXed Studio pour Windows x64
 
-**Version locale à évaluer.** Ouvrez vos projets depuis un tableau de bord, modifiez vos fichiers puis compilez le document maître. Le kit inclut Node.js, Tectonic, ChkTeX, Harper, les polices Latin Modern et un cache de paquets pour les articles courants, notamment les rapports en français.
+**Version stable 1.1.0.** Ouvrez vos projets depuis un tableau de bord, modifiez vos fichiers puis compilez le document maître. Le kit inclut Node.js, Tectonic, ChkTeX, Harper, les polices Latin Modern et un cache de paquets pour les articles courants, notamment les rapports en français.
 
 ![Espace de rédaction sur un document de démonstration](docs/apercu-studio.png)
 
 ## Installer l’application Desktop (Windows x64)
 
-Dans la release correspondant à votre version, téléchargez le ZIP Windows (pas l’archive du code source), extrayez-le, puis ouvrez `LaTeXed_<version>_x64-setup.exe`. Au démarrage, **Vos projets** affiche les projets récents. **Nouveau projet** crée le dossier et son `main.tex` ; **Réglages → Fichier maître** permet de choisir une autre source du projet.
+Dans la [release](https://github.com/redouane-hakim/Latex_Studio/releases) correspondant à votre version, téléchargez et ouvrez `LaTeXed_<version>_x64-setup.exe` (pas l’archive du code source). Le fichier `SHA256SUMS.txt` permet de vérifier l’intégrité de l’installateur. Au démarrage, **Vos projets** affiche les projets récents. **Nouveau projet** crée le dossier et son `main.tex` ; **Réglages → Fichier maître** permet de choisir une autre source du projet.
 
 Le kit portable ci-dessous est distinct de l’installateur Desktop.
 
@@ -94,6 +94,10 @@ Les ateliers n’interprètent pas automatiquement du code LaTeX/TikZ arbitraire
 - **Si la compilation échoue**, consultez la carte dans le volet PDF. Cliquez sur **fichier · ligne** pour ouvrir et surligner l’emplacement signalé. **Journal détaillé** montre la sortie du moteur. Un paquet public, une figure personnelle manquante et une erreur de syntaxe demandent des corrections différentes. Une figure manquante doit être importée au chemin attendu. Une erreur sans ligne de source reste consultable dans l’aperçu.
 - Le dernier PDF réussi reste accessible après une erreur. Une nouvelle compilation réussie le remplace.
 
+## Historique des versions
+
+Consultez le [changelog](CHANGELOG.md) pour les fonctionnalités, corrections et informations de compatibilité.
+
 ## Développement
 
 Utilisez Node.js 24. Les sources du studio local sont dans **studio/** et l’interface Svelte dans **frontend/**. Les commandes de vérification sont `npm ci`, `npm run check`, `npm run lint`, `npm test` et `npm --workspace frontend run build`. Pour la recette du studio, exécutez `npx playwright install chromium`, puis `node scripts/test-studio.mjs`. Ce scénario utilise des données de démonstration temporaires et télécharge un paquet public pour vérifier son installation. Sous Linux, définissez **LATEXED_CHKTEX** pour indiquer le chemin de ChkTeX et **LATEXED_TECTONIC** pour utiliser le binaire Tectonic 0.15.0 et éventuellement **CHROMIUM_PATH** pour votre Chromium. La version de bureau Tauri reste disponible dans les sources.
@@ -109,4 +113,4 @@ Le workflow **Windows desktop: Manual Test or Release** se lance uniquement à l
 
 1. Fusionnez la branche de travail dans `master`. Dans **Actions → Windows desktop: Manual Test or Release → Run workflow**, sélectionnez `master` et laissez `release_tag` vide. Le workflow construit l’installateur et le teste sur un autre runner Windows, sans publier de release.
 2. Une fois les deux jobs verts, ouvrez une pull request de `master` vers `main` et fusionnez-la.
-3. Relancez le workflow sur `main` avec un `release_tag` tel que `v1.0.2`. Le tag doit correspondre à la version du projet. Après les tests, le workflow publie l’installateur et `SHA256SUMS.txt`, sans déplacer de tag existant.
+3. Relancez le workflow sur `main` avec un `release_tag` tel que `v1.1.0`. Le tag doit correspondre à la version du projet. Après les tests, le workflow publie l’installateur et `SHA256SUMS.txt`, sans déplacer de tag existant.
